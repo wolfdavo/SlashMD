@@ -87,6 +87,7 @@ User ⇄ Webview (Lexical) ⇄ postMessage ⇄ Extension Host ⇄ TextDocument
 - `webview-ui/src/app/editor/` - Lexical config, toolbar, slash menu, drag handles
 - `webview-ui/src/app/editor/nodes/` - Custom Lexical nodes (CalloutNode, ToggleNode, ImageNode, etc.)
 - `e2e/test/files.test.ts` - Tests in real VS Code. Anything that involves saving, closing, undo, timing or other tools changing the file belongs here, because the other tests only imitate VS Code
+- `e2e/test/editing.test.ts` - Search and toggles in real VS Code. Anything that involves the keyboard, scrolling, layout or speed belongs here
 - `webview-ui/test/random.test.ts` - Random documents
 - `shared/src/index.ts` - Messaging protocol types (`UIToHostMessage`, `HostToUIMessage`)
 

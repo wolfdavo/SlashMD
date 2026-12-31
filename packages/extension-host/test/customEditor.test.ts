@@ -112,7 +112,10 @@ async function open(text: string) {
     },
   };
   const provider = new SlashMDEditorProvider({ extensionUri: { path: '/ext' } } as never);
+  // The document is also sent 100 ms after opening. On a slow computer that would be during a test.
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as never);
   await provider.resolveCustomTextEditor(document as never, panel as never, {} as never);
+  timers.mockRestore();
 }
 
 /** An update by the webview, made to the last text it was sent unless specified otherwise */

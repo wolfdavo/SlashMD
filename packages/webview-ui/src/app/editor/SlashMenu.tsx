@@ -272,8 +272,10 @@ const BLOCK_OPTIONS: BlockOption[] = [
       editor.update(() => {
         const selection = $getSelection();
         if ($isRangeSelection(selection)) {
-          const node = $createToggleNode('Toggle title', '', false);
+          const node = $createToggleNode('Toggle title', '', true);
           selection.insertNodes([node]);
+          // Typing replaces the placeholder
+          node.getFirstDescendant<TextNode>()?.select(0);
         }
       });
     },

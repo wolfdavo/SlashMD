@@ -22,6 +22,7 @@ const BLOCKS = [
   '|a|b|\n|-|:-:|\n|1<br>2|`x`|', '| a | b |\n| - | - |\n| 1 | `x|y` | z |',
   '<p align="center"><img src="a.png" width="50%"> T <img src="b.png"></p>', '<img src="z.png" width="30">',
   '![i](a.png)', 'x ![i](a.png) y', '<!-- c -->', '<details>\n<summary>S</summary>\n\nin\n\n- z\n\n</details>',
+  '<details open>\n<summary>S</summary>\n\n<details>\n<summary>T</summary>\n\nin\n\n</details>\n\nout\n\n</details>',
   '[r]: http://x.y/a_b', 'See [r] and [^1]', '[^1]: note',
 ];
 const GAPS = ['\n\n', '\n\n', '\n\n\n', '\n\n  \n\n'];
