@@ -7,7 +7,9 @@ const fs = require('node:fs');
 const find = (path) =>
   vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && fs.realpathSync.native(d.uri.fsPath) === fs.realpathSync.native(path));
 
+const changes = [];
 const operations = {
+  changes: () => changes,
   open: ({ path }) => vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path)),
   document: ({ path }) => {
     const document = find(path);
@@ -35,6 +37,7 @@ const operations = {
 };
 
 exports.activate = () => {
+  vscode.workspace.onDidChangeTextDocument((e) => changes.push([Date.now(), e.document.fileName.slice(-12), e.document.isDirty, e.contentChanges.map((c) => c.text).join('|')]));
   const server = http.createServer((request, response) => {
     let body = '';
     request.on('data', (chunk) => (body += chunk));

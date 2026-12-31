@@ -168,7 +168,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
         }
 
         const message = parseResult.data;
-        console.log('SlashMD: Received validated message from webview:', message.type);
+        console.log('SlashMD: Received validated message from webview:', message.type, 'DIAGHOST', Date.now(), revision, JSON.stringify(message).slice(0, 90));
 
         switch (message.type) {
           case 'REQUEST_INIT':

@@ -224,6 +224,7 @@ function SendChangesPlugin({ sync }: { sync: Sync }) {
 
   const handleChange = useCallback(() => {
     const now = Date.now();
+    ((window as any).DIAG ??= []).push([now, 'change', timer.current, now - lastSent.current]);
     if (timer.current === null) {
       firstUnsent.current = now;
       // After a pause the first change is sent right away. VS Code then knows that the file has

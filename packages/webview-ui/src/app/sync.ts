@@ -53,6 +53,7 @@ export class Sync {
     if (text === latest) return;
     const id = ++this.lastId;
     this.pending.push({ id, text });
+    ((window as any).DIAG ??= []).push([Date.now(), 'send', id, this.revision, text]);
     updateText(text, id, this.revision);
   }
 }
