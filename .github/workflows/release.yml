@@ -79,6 +79,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/e2e.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
 
   tag:
     needs: [build, e2e]

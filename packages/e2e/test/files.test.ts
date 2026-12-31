@@ -69,7 +69,8 @@ Last paragraph
 
 it('tests the extension that was just packaged', async () => {
   const { version } = JSON.parse(fs.readFileSync(new URL('../../extension-host/package.json', import.meta.url), 'utf8'));
-  expect(await editor.call('extension')).toBe(version);
+  // A release gets its version from the latest tag, not from package.json
+  expect(await editor.call('extension')).toBe(process.env.EXPECTED_VERSION || version);
 });
 
 describe.each([['LF', (text: string) => text], ['CRLF', crlf]])('a file with %s line endings', (name, eol) => {
