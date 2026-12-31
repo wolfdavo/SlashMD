@@ -34,13 +34,30 @@ const settings = {
 
 let file: string;
 let writes: number;
+let revision = 0;
+let flushes = 0;
 let eol: string;
 let root: Root;
 
-const postMessage = vi.fn((message: { type: string; text?: string }) => {
+/** How long an update takes to reach the file. The file can change in the meantime. */
+let latency = 0;
+
+const receive = (message: object) =>
+  act(() => void window.dispatchEvent(new MessageEvent('message', { data: message })));
+
+// Like the extension host, which doesn't accept updates made to an older revision
+const postMessage = vi.fn((message: { type: string; text?: string; id?: number; revision?: number }) => {
+  if (message.type === 'FLUSHED') flushes++;
   if (message.type !== 'UPDATE_TEXT') return;
+  setTimeout(() => {
+    if (message.revision !== revision) return;
+    write(message.text!);
+    receive({ type: 'TEXT_ACCEPTED', id: message.id });
+  }, latency);
+});
+function write(text: string) {
   writes++;
-  const edit = computeDocumentEdit(file, message.text!);
+  const edit = computeDocumentEdit(file, text);
   if (!edit) return;
   const lines = file.split(eol);
   const offset = (p: { line: number; character: number }) =>
@@ -49,15 +66,15 @@ const postMessage = vi.fn((message: { type: string; text?: string }) => {
     file.slice(0, offset(edit.start)) +
     edit.newText.replace(/\n/g, eol) +
     file.slice(offset(edit.end));
-});
+}
 window.acquireVsCodeApi = () => ({ postMessage, getState: () => null, setState: () => {} });
 
 const { App } = await import('../src/app/App');
 
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
 
-async function send(message: object) {
-  act(() => void window.dispatchEvent(new MessageEvent('message', { data: message })));
+async function send(message: { type: string }) {
+  receive(message.type.startsWith('DOC_') ? { ...message, revision: ++revision } : message);
   await settle();
 }
 
@@ -65,6 +82,7 @@ async function open(text: string, lineEnding = '\n'): Promise<LexicalEditor> {
   eol = lineEnding;
   file = text.replace(/\n/g, eol);
   writes = 0;
+  latency = 0;
   await act(async () => root.render(<App />));
   await send({ type: 'DOC_INIT', text, settings });
   const input = document.querySelector('.editor-input') as HTMLElement & { __lexicalEditor: LexicalEditor };
@@ -499,7 +517,7 @@ describe('changes from outside the editor', () => {
 
   const change = (text: string) => {
     file = text;
-    act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: 'DOC_CHANGED', text } })));
+    receive({ type: 'DOC_CHANGED', text, revision: ++revision });
   };
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
   const type = (editor: LexicalEditor, text: string) =>
@@ -590,6 +608,33 @@ describe('changes from outside the editor', () => {
     expect(file).toBe('* a\n\nendB\n');
   });
 
+  it('are kept when they arrive while an update is on its way', async () => {
+    const editor = await open('one\n\ntwo\n');
+    await caretAtEndOf(editor, 0);
+    latency = 50;
+    await type(editor, 'A');
+    await wait(20);
+    change('one\n\nTWO\n');
+    await wait(5);
+    await type(editor, 'B');
+    await settle();
+    expect(file).toBe('oneAB\n\nTWO\n');
+  });
+
+  it('are kept when several arrive while typing goes on', async () => {
+    const editor = await open('one\n\ntwo\n\nthree\n');
+    await caretAtEndOf(editor, 1);
+    latency = 30;
+    for (let i = 0; i < 30; i++) {
+      await type(editor, String(i % 10));
+      if (i % 3 === 0) change(file.replace(/three.*/, `three${i}`));
+      if (i % 7 === 0) change(file.replace(/one.*/, `one${i}`));
+      await wait((i * 13) % 60);
+    }
+    await settle();
+    expect(file).toBe(`one28\n\ntwo${'0123456789'.repeat(3)}\n\nthree27\n`);
+  });
+
   it('are shown when they restore the original text', async () => {
     const editor = await open('one\n');
     await touch(editor);
@@ -597,5 +642,28 @@ describe('changes from outside the editor', () => {
     file = 'one\n';
     await send({ type: 'DOC_CHANGED', text: file });
     expect(editor.getEditorState().read(() => $getRoot().getTextContent())).toBe('one');
+  });
+});
+
+describe('what was typed is sent', () => {
+  it('right away after a pause, so that VS Code knows about unsaved changes', async () => {
+    const editor = await open('one\n');
+    await act(async () => editor.update(() => void $getRoot().selectEnd().insertText('A')));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    expect(file).toBe('oneA\n');
+  });
+
+  it('when VS Code is about to save the file', async () => {
+    const editor = await open('one\n');
+    const type = (text: string) =>
+      act(async () => editor.update(() => void $getRoot().selectEnd().insertText(text)));
+    await type('A');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    await type('B');
+    flushes = 0;
+    receive({ type: 'FLUSH' });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    expect(file).toBe('oneAB\n');
+    expect(flushes).toBe(1);
   });
 });

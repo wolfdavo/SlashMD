@@ -16,7 +16,7 @@ import { ListNode, ListItemNode } from '@lexical/list';
 import { CodeNode, CodeHighlightNode, registerCodeHighlighting } from '@lexical/code';
 import { LinkNode, AutoLinkNode } from '@lexical/link';
 import { TableNode, TableRowNode, TableCellNode } from '@lexical/table';
-import { CLEAR_HISTORY_COMMAND, EditorState, LexicalEditor } from 'lexical';
+import { CLEAR_HISTORY_COMMAND } from 'lexical';
 
 import { Toolbar } from './Toolbar';
 import { SlashMenuPlugin } from './SlashMenuPlugin';
@@ -39,14 +39,14 @@ import {
   RawMarkdownNode,
 } from './nodes';
 import { loadMarkdown, exportMarkdown } from '../mapper';
-import { mergeText } from '../mergeText';
+import { Sync, type FileContent } from '../sync';
+import { addMessageHandler, flushed } from '../../messaging';
 import { codeTokenizer } from './codeLanguages';
 import type { ImagePathResolution } from '../../types';
 
 interface EditorProps {
   /** The file's content. A new object means the file was loaded or changed outside the editor. */
-  content: { text: string };
-  onChange: (markdown: string) => void;
+  content: FileContent;
   assetBaseUri?: string;
   documentDirUri?: string;
   imagePathResolution?: ImagePathResolution;
@@ -180,99 +180,86 @@ function AutoFocusPlugin() {
 }
 
 // Plugin to load the file's content, initially and whenever it changes outside the editor
-function LoadContentPlugin({
-  content,
-  currentContent,
-  onChange,
-}: {
-  content: { text: string };
-  currentContent: React.MutableRefObject<string | null>;
-  onChange: (text: string) => void;
-}) {
+function LoadContentPlugin({ content, sync }: { content: FileContent; sync: Sync }) {
   const [editor] = useLexicalComposerContext();
+  const isLoaded = useRef(false);
 
   useEffect(() => {
-    const base = currentContent.current;
-    if (content.text === base) return;
-
-    let text = content.text;
-    if (base !== null) {
-      const typed = exportMarkdown(editor);
-      // Undo reaches both the editor and VS Code, which then tells us what we already know
-      if (typed === text) {
-        currentContent.current = text;
-        return;
-      }
-      // Keep what was typed since the last update
-      if (typed !== base) text = mergeText(base, typed, text);
+    const current = exportMarkdown(editor);
+    const text = sync.receive(content, current);
+    // Often there is nothing to load: undo, for example, reaches both the editor and VS Code
+    if (text !== current || !isLoaded.current) {
+      // Undoing past this point would revert someone else's change. VS Code's own undo can do that.
+      editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+      loadMarkdown(editor, text);
+      isLoaded.current = true;
     }
-
-    // Undoing past this point would revert someone else's change. VS Code's own undo can do that.
-    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-    loadMarkdown(editor, text);
-    // Only what differs from this is a change by the user. Opening a file must not modify it.
-    currentContent.current = exportMarkdown(editor);
-    if (text !== content.text) onChange(currentContent.current);
-  }, [editor, content, currentContent, onChange]);
+    if (text === content.text) sync.loaded(exportMarkdown(editor));
+    else sync.send(exportMarkdown(editor));
+  }, [editor, content, sync]);
 
   return null;
 }
 
-// Debounce delay in ms - balances responsiveness with performance
+// Once something was sent, wait for a pause in the typing before sending more, for performance
 const DEBOUNCE_DELAY = 100;
 // Send an update at least this often, however fast the user types
 const MAX_DELAY = 500;
 
-export function Editor({ content, onChange, assetBaseUri, documentDirUri, imagePathResolution }: EditorProps) {
-  // The Markdown that the editor and the file last agreed on
-  const currentContentRef = useRef<string | null>(null);
-  const debounceTimerRef = useRef<number | null>(null);
-  const firstPendingRef = useRef(0);
-  const pendingEditorRef = useRef<LexicalEditor | null>(null);
+// Plugin to send what the user changes to the file
+function SendChangesPlugin({ sync }: { sync: Sync }) {
+  const [editor] = useLexicalComposerContext();
+  const timer = useRef<number | null>(null);
+  const firstUnsent = useRef(0);
+  const lastSent = useRef(-Infinity);
+
+  const send = useCallback(() => {
+    if (timer.current === null) return;
+    clearTimeout(timer.current);
+    timer.current = null;
+    lastSent.current = Date.now();
+    sync.send(exportMarkdown(editor));
+  }, [editor, sync]);
+
+  const handleChange = useCallback(() => {
+    const now = Date.now();
+    if (timer.current === null) firstUnsent.current = now;
+    else clearTimeout(timer.current);
+    // After a pause the first change is sent right away. VS Code then knows that the file has
+    // unsaved changes, and asks to save them when the user closes it.
+    const isFirst = now - lastSent.current > DEBOUNCE_DELAY && firstUnsent.current === now;
+    const delay = Math.min(DEBOUNCE_DELAY, firstUnsent.current + MAX_DELAY - now);
+    timer.current = window.setTimeout(send, isFirst ? 0 : Math.max(0, delay));
+  }, [send]);
+
+  useEffect(
+    () =>
+      addMessageHandler((message) => {
+        if (message.type === 'TEXT_ACCEPTED') sync.accepted(message.id);
+        if (message.type === 'FLUSH') {
+          send();
+          flushed();
+        }
+      }),
+    [send, sync]
+  );
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    []
+  );
+
+  return <OnChangePlugin onChange={handleChange} ignoreSelectionChange />;
+}
+
+export function Editor({ content, assetBaseUri, documentDirUri, imagePathResolution }: EditorProps) {
+  const [sync] = useState(() => new Sync());
 
   const assetContextValue = useMemo(
     () => createAssetContextValue({ assetBaseUri, documentDirUri, imagePathResolution }),
     [assetBaseUri, documentDirUri, imagePathResolution]
-  );
-
-  // Cleanup debounce timer on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleChange = useCallback(
-    (editorState: EditorState, editor: LexicalEditor) => {
-      // Store the latest editor for debounced processing
-      pendingEditorRef.current = editor;
-
-      // Clear existing timer
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-      } else {
-        firstPendingRef.current = Date.now();
-      }
-
-      // Debounce the expensive mdast conversion
-      const remaining = firstPendingRef.current + MAX_DELAY - Date.now();
-      debounceTimerRef.current = window.setTimeout(() => {
-        debounceTimerRef.current = null;
-        const pendingEditor = pendingEditorRef.current;
-        if (!pendingEditor) return;
-
-        const markdown = exportMarkdown(pendingEditor);
-
-        // Only notify if content actually changed
-        if (markdown !== currentContentRef.current) {
-          currentContentRef.current = markdown;
-          onChange(markdown);
-        }
-      }, Math.max(0, Math.min(DEBOUNCE_DELAY, remaining)));
-    },
-    [onChange]
   );
 
   const initialConfig = {
@@ -305,12 +292,8 @@ export function Editor({ content, onChange, assetBaseUri, documentDirUri, imageP
             <LinkPlugin />
             <TablePlugin />
             <CodeHighlightPlugin />
-            <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
-            <LoadContentPlugin
-              content={content}
-              currentContent={currentContentRef}
-              onChange={onChange}
-            />
+            <SendChangesPlugin sync={sync} />
+            <LoadContentPlugin content={content} sync={sync} />
             <AutoFocusPlugin />
             <SlashMenuPlugin />
             <DragHandlePlugin />

@@ -10,6 +10,9 @@ const mock = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   files: [] as string[],
   listeners: new Set<(event: any) => void>(),
+  /** Something that changes the document right before the next edit is applied */
+  beforeEdit: undefined as (() => void) | undefined,
+  save: undefined as ((event: any) => void) | undefined,
 }));
 
 vi.mock('vscode', async () => {
@@ -47,9 +50,17 @@ vi.mock('vscode', async () => {
         mock.listeners.add(listener);
         return { dispose: () => mock.listeners.delete(listener) };
       },
+      onWillSaveTextDocument: (listener: Listener) => {
+        mock.save = listener;
+        return disposable;
+      },
       applyEdit: async (edit: WorkspaceEdit) => {
+        const before = mock.text;
         await new Promise((resolve) => setTimeout(resolve, 5));
-        if (mock.rejectEdits) return false;
+        mock.beforeEdit?.();
+        mock.beforeEdit = undefined;
+        // VS Code rejects an edit if the document changed since it was made
+        if (mock.rejectEdits || mock.text !== before) return false;
         for (const { range, text } of edit.edits) {
           const lines = mock.text.split('\r\n');
           const offset = (line: number, character: number) =>
@@ -78,7 +89,8 @@ function setText(text: string) {
 
 const { SlashMDEditorProvider } = await import('../src/customEditor');
 
-let sent: { type: string; text?: string }[];
+let sent: { type: string; text?: string; revision?: number }[];
+let lastId: number;
 let receive: (message: unknown) => Promise<void>;
 
 async function open(text: string) {
@@ -86,6 +98,7 @@ async function open(text: string) {
   mock.rejectEdits = false;
   mock.listeners.clear();
   sent = [];
+  lastId = 0;
   const panel = {
     onDidDispose: () => {},
     webview: {
@@ -101,6 +114,10 @@ async function open(text: string) {
   const provider = new SlashMDEditorProvider({ extensionUri: { path: '/ext' } } as never);
   await provider.resolveCustomTextEditor(document as never, panel as never, {} as never);
 }
+
+/** An update by the webview, made to the last text it was sent unless specified otherwise */
+const update = (text: string, revision = sent.findLast((m) => m.revision)?.revision ?? 0) =>
+  receive({ type: 'UPDATE_TEXT', text, id: ++lastId, revision });
 
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -134,33 +151,57 @@ describe('SlashMDEditorProvider', () => {
   it('applies updates in order when they arrive faster than VS Code applies them', async () => {
     await open('a\r\nb\r\n');
     const updates = ['a1\nb\n', 'a1\n\nb2\n', 'x\n\n\nb23\n', 'b23\nend\n'];
-    await Promise.all(updates.map((text) => receive({ type: 'UPDATE_TEXT', text })));
+    await Promise.all(updates.map((text) => update(text)));
     expect(mock.text).toBe('b23\r\nend\r\n');
-    expect(sent).toEqual([]); // and doesn't echo them back
+    // and doesn't echo them back
+    expect(sent).toEqual([1, 2, 3, 4].map((id) => ({ type: 'TEXT_ACCEPTED', id })));
   });
 
   it('forwards changes made outside the webview', async () => {
     await open('a\r\n');
     setText('changed\r\n');
-    expect(sent).toEqual([{ type: 'DOC_CHANGED', text: 'changed\n' }]);
+    expect(sent).toEqual([{ type: 'DOC_CHANGED', text: 'changed\n', revision: 1 }]);
   });
 
-  it('forwards a change that arrives while an update is being applied', async () => {
+  it('drops an update when the document changes before it is applied, and forwards the change', async () => {
     await open('a\r\nb\r\n');
-    const update = receive({ type: 'UPDATE_TEXT', text: 'a\nb!\n' });
-    await Promise.resolve();
+    mock.beforeEdit = () => setText('A\r\nb\r\n');
+    await update('a\nb!\n');
+    expect(mock.text).toBe('A\r\nb\r\n');
+    expect(sent).toEqual([{ type: 'DOC_CHANGED', text: 'A\nb\n', revision: 1 }]);
+
+    // The webview combines the two
+    await update('A\nb!\n');
+    expect(mock.text).toBe('A\r\nb!\r\n');
+  });
+
+  it('drops updates that were sent before the webview received a change', async () => {
+    await open('a\r\nb\r\n');
     setText('A\r\nb\r\n');
-    await update;
-    expect(sent[0]).toEqual({ type: 'DOC_CHANGED', text: 'A\n' + 'b\n' });
+    await update('a\nb!\n', 0);
+    expect(mock.text).toBe('A\r\nb\r\n');
+    expect(sent.map(({ type }) => type)).toEqual(['DOC_CHANGED']);
+  });
+
+  it('waits for what was just typed before the document is saved', async () => {
+    await open('a\r\n');
+    await receive({ type: 'REQUEST_INIT' });
+    let saved: Promise<void> | undefined;
+    mock.save!({ document, waitUntil: (promise: Promise<void>) => (saved = promise) });
+    expect(sent.at(-1)).toEqual({ type: 'FLUSH' });
+    void update('ab\n');
+    void receive({ type: 'FLUSHED' });
+    await saved;
+    expect(mock.text).toBe('ab\r\n');
   });
 
   it('reports an update that could not be applied, and carries on', async () => {
     await open('a\r\n');
     mock.rejectEdits = true;
-    await receive({ type: 'UPDATE_TEXT', text: 'b\n' });
+    await update('b\n');
     expect(sent).toMatchObject([{ type: 'ERROR' }]);
     mock.rejectEdits = false;
-    await receive({ type: 'UPDATE_TEXT', text: 'c\n' });
+    await update('c\n');
     expect(mock.text).toBe('c\r\n');
   });
 });

@@ -45,12 +45,20 @@ export const SlashMDSettingsSchema = z.object({
 export const UpdateTextMessageSchema = z.object({
   type: z.literal('UPDATE_TEXT'),
   text: z.string().max(50_000_000),
+  id: z.number().int(),
+  /** The revision of the document that this update was made to */
+  revision: z.number().int(),
 });
 
 export const WriteAssetMessageSchema = z.object({
   type: z.literal('WRITE_ASSET'),
   dataUri: z.string().max(50_000_000), // 50MB limit for data URIs
   suggestedName: z.string().max(256).optional(),
+});
+
+// The answer to FLUSH, sent after the last UPDATE_TEXT
+export const FlushedMessageSchema = z.object({
+  type: z.literal('FLUSHED'),
 });
 
 export const RequestInitMessageSchema = z.object({
@@ -66,12 +74,14 @@ export const UIToHostMessageSchema = z.discriminatedUnion('type', [
   WriteAssetMessageSchema,
   RequestInitMessageSchema,
   RequestSettingsMessageSchema,
+  FlushedMessageSchema,
 ]);
 
 // Host → UI message schemas
 export const DocInitMessageSchema = z.object({
   type: z.literal('DOC_INIT'),
   text: z.string(),
+  revision: z.number().int(),
   settings: SlashMDSettingsSchema,
   assetBaseUri: z.string().optional(),
   documentDirUri: z.string().optional(),
@@ -81,10 +91,22 @@ export const DocInitMessageSchema = z.object({
 export const DocChangedMessageSchema = z.object({
   type: z.literal('DOC_CHANGED'),
   text: z.string(),
+  revision: z.number().int(),
   range: z.object({
     start: z.number().int().min(0),
     end: z.number().int().min(0),
   }).optional(),
+});
+
+// An update by the webview is in the document now
+export const TextAcceptedMessageSchema = z.object({
+  type: z.literal('TEXT_ACCEPTED'),
+  id: z.number().int(),
+});
+
+// The document is about to be saved: send what was typed right away
+export const FlushMessageSchema = z.object({
+  type: z.literal('FLUSH'),
 });
 
 export const AssetWrittenMessageSchema = z.object({
@@ -107,6 +129,8 @@ export const ErrorMessageSchema = z.object({
 export const HostToUIMessageSchema = z.discriminatedUnion('type', [
   DocInitMessageSchema,
   DocChangedMessageSchema,
+  TextAcceptedMessageSchema,
+  FlushMessageSchema,
   AssetWrittenMessageSchema,
   SettingsChangedMessageSchema,
   ErrorMessageSchema,

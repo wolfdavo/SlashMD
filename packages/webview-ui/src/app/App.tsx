@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { Editor } from './editor';
+import type { FileContent } from './sync';
 import {
   addMessageHandler,
   requestInit,
-  updateText,
   writeAsset,
 } from '../messaging';
 import type { HostToUIMessage, SlashMDSettings, ThemeOverrides } from '../types';
@@ -11,7 +11,7 @@ import type { HostToUIMessage, SlashMDSettings, ThemeOverrides } from '../types'
 export function App() {
   // Wrapped in an object so that every message from the host counts as an update, even when it
   // restores text we have seen before (e.g. the user reverts the file)
-  const [content, setContent] = useState<{ text: string } | null>(null);
+  const [content, setContent] = useState<FileContent | null>(null);
   const [settings, setSettings] = useState<SlashMDSettings | null>(null);
   const [assetBaseUri, setAssetBaseUri] = useState<string | undefined>(undefined);
   const [documentDirUri, setDocumentDirUri] = useState<string | undefined>(undefined);
@@ -26,7 +26,7 @@ export function App() {
       switch (message.type) {
         case 'DOC_INIT':
           console.log('SlashMD App: Received DOC_INIT with', message.text?.length, 'chars');
-          setContent({ text: message.text });
+          setContent({ text: message.text, revision: message.revision });
           setSettings(message.settings);
           setAssetBaseUri(message.assetBaseUri);
           setDocumentDirUri(message.documentDirUri);
@@ -34,7 +34,7 @@ export function App() {
           break;
 
         case 'DOC_CHANGED':
-          setContent({ text: message.text });
+          setContent({ text: message.text, revision: message.revision });
           break;
 
         case 'SETTINGS_CHANGED':
@@ -98,7 +98,6 @@ export function App() {
       )}
       <Editor
         content={content}
-        onChange={updateText}
         assetBaseUri={assetBaseUri}
         documentDirUri={documentDirUri}
         imagePathResolution={settings?.imagePathResolution ?? 'document'}
