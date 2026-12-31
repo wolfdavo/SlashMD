@@ -245,7 +245,8 @@ export class OpenFile {
   async expectText(expected: string): Promise<void> {
     let last = '';
     await waitFor('the text', async () => (last = (await this.document()).text) === expected, 5000).catch(() => {});
-    await sleep(700);
+    // The browser can delay the last update by up to a second
+    await sleep(1200);
     last = (await this.document()).text;
     if (last !== expected) {
       throw new Error(`Expected the document to be:\n${JSON.stringify(expected)}\nbut it is:\n${JSON.stringify(last)}`);
