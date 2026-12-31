@@ -107,8 +107,13 @@ describe('nothing that was typed is lost', () => {
       await file.type(word, FAST);
       typed += word;
       await file.save();
-      await waitFor(`"${typed}" to be saved`, () => file.saved === `Start${typed}\n\nEnd\n`, 3000);
-      expect(await file.document()).toEqual({ text: file.saved, isDirty: false });
+      const expected = `Start${typed}\n\nEnd\n`;
+      await waitFor(
+        `"${typed}" to be saved`,
+        async () => file.saved === expected && !(await file.document()).isDirty,
+        3000
+      );
+      expect((await file.document()).text).toBe(expected);
     }
   });
 
