@@ -233,24 +233,8 @@ function convertBlockquote(node: Blockquote): LexicalBlockNode {
             callout.append(firstParagraph);
           }
 
-          // Convert remaining children (additional paragraphs, lists, etc.)
-          for (let i = 1; i < node.children.length; i++) {
-            const child = node.children[i];
-            if (child.type === 'paragraph') {
-              const p = $createParagraphNode();
-              for (const inlineChild of child.children) {
-                const nodes = convertInlineNode(inlineChild);
-                for (const n of nodes) {
-                  p.append(n);
-                }
-              }
-              callout.append(p);
-            } else {
-              callout.append(
-                $createParagraphNode().append($createRawMarkdownNode(sourceOf(child), true))
-              );
-            }
-          }
+          // Unlike quotes, callouts can hold any block
+          callout.append(...convertBlocks(node.children.slice(1)).map((block) => block.node));
 
           // Ensure callout has at least one paragraph
           if (callout.getChildrenSize() === 0) {
@@ -386,9 +370,10 @@ function convertTableCell(
 
   const paragraph = $createParagraphNode();
   for (const child of node.children) {
-    const nodes = convertInlineNode(child);
-    for (const n of nodes) {
-      paragraph.append(n);
+    if (child.type === 'html' && /^<br\s*\/?>$/i.test(child.value)) {
+      paragraph.append($createLineBreakNode());
+    } else {
+      paragraph.append(...convertInlineNode(child));
     }
   }
   cell.append(paragraph);
@@ -427,45 +412,29 @@ function convertHtml(node: Html): LexicalBlockNode {
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitized, 'text/html');
 
-  // Check for img element
-  const imgElement = doc.querySelector('img');
-  if (imgElement) {
-    const src = imgElement.getAttribute('src');
-    if (src) {
-      const imageNode = $createImageNode(
-        src,
-        imgElement.getAttribute('alt') || '',
-        imgElement.getAttribute('title') || undefined
-      );
-
-      const width = imgElement.getAttribute('width');
-      const height = imgElement.getAttribute('height');
-
-      if (width) {
-        const widthNum = parseInt(width, 10);
-        if (!isNaN(widthNum) && widthNum > 0) {
-          imageNode.setWidth(widthNum);
-        }
-      }
-      if (height) {
-        const heightNum = parseInt(height, 10);
-        if (!isNaN(heightNum) && heightNum > 0) {
-          imageNode.setHeight(heightNum);
-        }
-      }
-
-      return imageNode;
-    }
+  // Show the image, and keep the rest of the HTML with it
+  const image = doc.querySelector('img');
+  const src = image?.getAttribute('src');
+  if (image && src) {
+    const imageNode = $createImageNode(
+      src,
+      image.getAttribute('alt') || '',
+      image.getAttribute('title') || undefined
+    );
+    imageNode.setWidth(parsePixels(image.getAttribute('width')));
+    imageNode.setHeight(parsePixels(image.getAttribute('height')));
+    return imageNode.setSource(node.value);
   }
 
-  // Check for hr element
-  const hrElement = doc.querySelector('hr');
-  if (hrElement) {
-    return $createHorizontalRuleNode();
-  }
+  if (/^<hr\b[^>]*>$/i.test(html)) return $createHorizontalRuleNode();
 
   // For other HTML, show the source
   return createSourceBlock(node.value);
+}
+
+// Percentages and other units have no equivalent in the editor
+function parsePixels(value: string | null): number | undefined {
+  return value && /^\d+(px)?$/.test(value.trim()) ? parseInt(value, 10) || undefined : undefined;
 }
 
 // Convert a toggle (from groupToggles) to Lexical nodes

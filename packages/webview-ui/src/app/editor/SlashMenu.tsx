@@ -391,13 +391,10 @@ export function SlashMenu({ isOpen, position, query, onClose }: SlashMenuProps) 
           const anchorNode = anchor.getNode();
 
           if (anchorNode instanceof TextNode) {
-            const text = anchorNode.getTextContent();
-            const slashIndex = text.lastIndexOf('/');
-
+            // Remove the "/" and query text, which end at the caret, and nothing after it
+            const slashIndex = anchorNode.getTextContent().slice(0, anchor.offset).lastIndexOf('/');
             if (slashIndex >= 0) {
-              // Remove the "/" and query text
-              const before = text.substring(0, slashIndex);
-              anchorNode.setTextContent(before);
+              anchorNode.spliceText(slashIndex, anchor.offset - slashIndex, '', true);
             }
           }
         }

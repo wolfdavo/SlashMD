@@ -1,6 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfm } from 'micromark-extension-gfm';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { hideVerbatim, restoreVerbatim } from './verbatim';
 import type { Root, Content, Html, Parent, PhrasingContent, Table } from 'mdast';
 
 export interface ParseOptions {
@@ -12,10 +13,11 @@ export interface ParseResult {
 }
 
 export function parseMarkdown(text: string, _options: ParseOptions = {}): ParseResult {
-  const root = fromMarkdown(text, {
+  const root = fromMarkdown(hideVerbatim(text), {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
+  restoreVerbatim(root);
   keepUnevenTables(root, text);
 
   return { root };

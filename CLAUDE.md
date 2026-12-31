@@ -77,6 +77,8 @@ User ⇄ Webview (Lexical) ⇄ postMessage ⇄ Extension Host ⇄ TextDocument
 - `extension-host/src/documentSync.ts` - Computes the edit that makes the document match the webview's text
 - `webview-ui/src/app/mapper/` - mdast ⇄ Lexical node conversion
 - `webview-ui/src/app/mapper/markdownDocument.ts` - Loads and saves the whole document
+- `webview-ui/src/app/mergeText.ts` - Combines unsent typing with a change made to the file elsewhere
+- `webview-ui/src/markdown/verbatim.ts` - Keeps LaTeX and wikilinks from being parsed or escaped
 - `webview-ui/src/app/editor/` - Lexical config, toolbar, slash menu, drag handles
 - `webview-ui/src/app/editor/nodes/` - Custom Lexical nodes (CalloutNode, ToggleNode, ImageNode, etc.)
 - `shared/src/index.ts` - Messaging protocol types (`UIToHostMessage`, `HostToUIMessage`)

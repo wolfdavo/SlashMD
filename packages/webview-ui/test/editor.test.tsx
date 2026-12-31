@@ -7,12 +7,18 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
+  $isTextNode,
   UNDO_COMMAND,
   type ElementNode,
   type LexicalEditor,
   type LexicalNode,
+  type RangeSelection,
 } from 'lexical';
+import { $isQuoteNode } from '@lexical/rich-text';
+import { $isTableCellNode } from '@lexical/table';
+import { $isCalloutNode, $isImageNode } from '../src/app/editor/nodes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computeDocumentEdit } from '../../extension-host/src/documentSync';
 
@@ -236,6 +242,15 @@ describe('editing one block leaves the rest of the file alone', () => {
     });
     expect(file).toBe('```js\ncode\n```\n\nNew\n');
   });
+
+  it.each([
+    ['list', '  * a\n  * b'],
+    ['code block', '  ```py\n  if x:\n      y\n  ```'],
+  ])('including the indentation of a %s', async (_name, block) => {
+    const editor = await open(`intro\n\n${block}\n`);
+    await touch(editor);
+    expect(file).toBe(`intro!\n\n${block}\n`);
+  });
 });
 
 describe('code blocks (#4, #9)', () => {
@@ -328,6 +343,14 @@ describe('an edited block keeps', () => {
     ['images next to text (#10)', '![alt](a.png)\n**Bold** x', '![alt](a.png)\n**Bold** x!'],
     ['paragraphs in quotes', '> a\n>\n> b', '> a\n>\n> b!'],
     ['lists in quotes', '> - a\n> - b\n>\n> c', '> - a\n> - b\n>\n> c!'],
+    ['callouts that start with a list', '> [!NOTE]\n> - a\n> - b\n>\n> c', '> [!NOTE]\n>\n> - a\n> - b\n>\n> c!'],
+    ['callouts that start with code', '> [!TIP]\n> ```sh\n> ls\n> ```\n>\n> c', '> [!TIP]\n>\n> ```sh\n> ls\n> ```\n>\n> c!'],
+    ['inline math', 'if $a_1 \\\\ b \\{c\\}$ x', 'if $a_1 \\\\ b \\{c\\}$ x!'],
+    ['display math', '$$\na_1 & b \\\\\n\\{c\\}\n$$\nx', '$$\na_1 & b \\\\\n\\{c\\}\n$$\nx!'],
+    ['math in tables', '| a |\n| - |\n| $x \\| y_1$ b |', '| $x \\| y_1$ b! |'],
+    ['prices', '*$5* and $10_000, not \\*$5\\*', '*$5* and $10\\_000, not \\*$5\\*!'],
+    ['wikilinks', '[[My Page|x]] y', '[[My Page|x]] y!'],
+    ['line breaks in tables', '| a |\n| - |\n| 1<br>2 |', '| 1<br>2! |'],
     ['callouts', '> [!TIP]\n> A **b** c', '> [!TIP]\n> A **b** c!'],
     ['table alignment', '| a | b |\n| :- | -: |\n| 1 | 2 |', '| a  |  b |\n| :- | -: |\n| 1  | 2! |'],
     ['spaces', 'hello ', 'hello!'],
@@ -341,6 +364,96 @@ describe('an edited block keeps', () => {
     const editor = await open('');
     await append(editor, 'hello ');
     expect(file).not.toContain('&#x20;');
+  });
+});
+
+describe('nothing on screen is left out of the file', () => {
+  const bullets = (...items: string[]) =>
+    $createListNode('bullet').append(
+      ...items.map((item) => $createListItemNode().append($createTextNode(item)))
+    );
+  const paragraph = (text: string) => $createParagraphNode().append($createTextNode(text));
+
+  it('in a callout', async () => {
+    const editor = await open('> [!NOTE]\n> a\n');
+    await edit(editor, () => void find($isCalloutNode).append(bullets('b', 'c')));
+    expect(file).toBe('> [!NOTE]\n> a\n>\n> - b\n> - c\n');
+    await edit(editor, () => void find($isCalloutNode).getFirstChild()!.remove());
+    expect(file).toBe('> [!NOTE]\n>\n> - b\n> - c\n');
+  });
+
+  it('in a table cell', async () => {
+    const editor = await open('| a |\n| - |\n| x |\n');
+    const cell = () => find($isTableCellNode, $getRoot().getFirstChildOrThrow<ElementNode>().getLastChild() as ElementNode);
+    await edit(editor, () => void cell().append(paragraph('y'), bullets('b', 'c')));
+    expect(file).toContain('| x<br>y<br>b<br>c |');
+  });
+
+  it('in a quote', async () => {
+    const editor = await open('> x\n');
+    await edit(editor, () => {
+      find($isQuoteNode).append(paragraph('y'), bullets('b'));
+    });
+    expect(file).toBe('> x\n>\n> y\n>\n> - b\n');
+  });
+
+  it('when typing block shortcuts in a table cell', async () => {
+    const editor = await open('| a |\n| - |\n| x |\n');
+    const text = () => find($isTextNode, $getRoot().getFirstChildOrThrow<ElementNode>().getLastChild() as ElementNode);
+    await edit(editor, () => void text().setTextContent('-').select());
+    await edit(editor, () => ($getSelection() as RangeSelection).insertText(' '));
+    await edit(editor, () => ($getSelection() as RangeSelection).insertText('item'));
+    expect(document.querySelector('.editor-input ul')).toBeNull();
+    expect(file).toContain('- item |');
+  });
+});
+
+describe('HTML around an image', () => {
+  const html = '<p align="center">\n  <a href="x"><img src="a.png" width="45%"></a>\n  <img src="b.png">\n  Text\n</p>';
+
+  it('survives a new block below it', async () => {
+    const editor = await open(`${html}\n`);
+    expect(document.querySelectorAll('.editor-input img')).toHaveLength(1);
+    await append(editor, 'new');
+    expect(file).toBe(`${html}\n\nnew\n`);
+  });
+
+  it('survives edits in the same toggle', async () => {
+    const editor = await open(`<details>\n<summary>t</summary>\n\n${html}\n\nx\n\n</details>\n`);
+    await touch(editor);
+    expect(file).toContain(html);
+    expect(file).toContain('x!');
+  });
+
+  it('survives resizing the image', async () => {
+    const editor = await open(`${html}\n`);
+    await edit(editor, () => find($isImageNode).setWidth(200));
+    expect(file).toBe(`${html.replace('width="45%"', 'width="200"')}\n`);
+  });
+
+  it('does not turn into a divider', async () => {
+    await open('<div>\ntext\n<hr>\nmore\n</div>\n');
+    expect(document.querySelector('.editor-input')!.textContent).toContain('more');
+  });
+});
+
+describe('the slash menu', () => {
+  it.each([
+    ['in the middle of a line', 'one /head two', 9, '# two'],
+    ['before another slash', '/head see a/b', 5, '# see a/b'],
+  ])('keeps the text after the caret %s', async (_name, text, caret, expected) => {
+    const editor = await open('x\n');
+    // jsdom has no layout
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+    Element.prototype.scrollIntoView = () => {};
+    await edit(editor, () => void find($isTextNode).setTextContent(text).select(caret, caret));
+    expect(document.querySelector('.slash-menu')).not.toBeNull();
+    await act(async () => {
+      const target = document.querySelector('.editor-input')!;
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(file).toContain(expected);
   });
 });
 
@@ -382,6 +495,99 @@ describe('changes from outside the editor', () => {
     expect(file).toBe('two\n');
     await touch(editor);
     expect(file).toBe('two!\n');
+  });
+
+  const change = (text: string) => {
+    file = text;
+    act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: 'DOC_CHANGED', text } })));
+  };
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const type = (editor: LexicalEditor, text: string) =>
+    act(async () => editor.update(() => ($getSelection() as RangeSelection).insertText(text)));
+  const caretAtEndOf = (editor: LexicalEditor, index: number) =>
+    edit(editor, () => void ($getRoot().getChildAtIndex(index) as ElementNode).selectEnd());
+
+  it('are kept when they arrive right after typing', async () => {
+    const editor = await open('one\n\ntwo\n');
+    await caretAtEndOf(editor, 0);
+    await type(editor, 'A');
+    await wait(150);
+    change('oneA\n\nTWO\n');
+    await type(editor, 'B');
+    await settle();
+    expect(file).toBe('oneAB\n\nTWO\n');
+  });
+
+  it.each([
+    ['below', 'one\n\ntwo\n\nTHREE\n', 'one\n\ntwoAB\n\nTHREE\n'],
+    ['above', 'ONE more\n\ntwo\n\nthree\n', 'ONE more\n\ntwoAB\n\nthree\n'],
+    ['on both sides', 'ONE\n\ntwo\n\nTHREE\n', 'ONE\n\ntwoAB\n\nTHREE\n'],
+  ])('do not remove what was typed but not sent yet: %s', async (_name, changed, expected) => {
+    const editor = await open('one\n\ntwo\n\nthree\n');
+    await caretAtEndOf(editor, 1);
+    await type(editor, 'A');
+    change(changed);
+    await type(editor, 'B');
+    await settle();
+    expect(file).toBe(expected);
+  });
+
+  it('leave the caret where it was, also in a block that changed', async () => {
+    const editor = await open('---\ntitle: x\n---\n\none\n\ntwo **bold** end\n');
+    await caretAtEndOf(editor, 2);
+    change('---\ntitle: y\n---\n\nnew\n\none\n\ntwo **bold** end\n');
+    await type(editor, 'A');
+    await settle();
+    expect(file).toBe('---\ntitle: y\n---\n\nnew\n\none\n\ntwo **bold** endA\n');
+
+    change(file.replace('endA', 'endA, more'));
+    await type(editor, 'B');
+    await settle();
+    expect(file).toContain('two **bold** endAB, more');
+  });
+
+  it('leave the caret in a new, empty paragraph', async () => {
+    const editor = await open('one\n\ntwo  \n');
+    await edit(editor, () => void $getRoot().append($createParagraphNode()).selectEnd());
+    change('one\n\ntwo\n');
+    await type(editor, 'A');
+    await settle();
+    expect(file).toBe('one\n\ntwo\n\nA\n');
+  });
+
+  it('are not undone, and undo does not reformat the file', async () => {
+    const editor = await open('* a\n* b\n\nend\n');
+    await touch(editor, 1);
+    const changed = '* a\n* b\n* c\n\nend!\n';
+    change(changed);
+    await settle();
+    await act(async () => void editor.dispatchCommand(UNDO_COMMAND, undefined));
+    await settle();
+    expect(file).toBe(changed);
+  });
+
+  it('can be followed by edits that can be undone', async () => {
+    const editor = await open('one\n');
+    change('two\n');
+    await settle();
+    await touch(editor);
+    expect(file).toBe('two!\n');
+    await act(async () => void editor.dispatchCommand(UNDO_COMMAND, undefined));
+    await settle();
+    expect(file).toBe('two\n');
+  });
+
+  it('do nothing when VS Code undoes the same edit', async () => {
+    const editor = await open('* a\n\nend\n');
+    await caretAtEndOf(editor, 1);
+    await type(editor, 'A');
+    await settle();
+    await act(async () => void editor.dispatchCommand(UNDO_COMMAND, undefined));
+    change('* a\n\nend\n');
+    await settle();
+    await type(editor, 'B');
+    await settle();
+    expect(file).toBe('* a\n\nendB\n');
   });
 
   it('are shown when they restore the original text', async () => {
