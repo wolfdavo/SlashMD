@@ -98,7 +98,9 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
       );
 
       lastSyncedText = applying.text;
-      if (await vscode.workspace.applyEdit(edit)) return accept();
+      const ok = await vscode.workspace.applyEdit(edit);
+      console.log('DIAGHOST', Date.now(), 'applied', id, ok);
+      if (ok) return accept();
       applying = undefined;
       // VS Code rejects edits to a document that has changed since. The webview gets that change.
       if (madeTo !== revision) return;
@@ -168,7 +170,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
         }
 
         const message = parseResult.data;
-        console.log('SlashMD: Received validated message from webview:', message.type);
+        console.log('SlashMD: Received validated message from webview:', message.type, 'DIAGHOST', Date.now(), 'got', message.type, (message as any).id, (message as any).revision, 'at', revision);
 
         switch (message.type) {
           case 'REQUEST_INIT':
@@ -246,6 +248,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
       if (newText !== lastSyncedText) {
         lastSyncedText = newText;
         revision++;
+        console.log('DIAGHOST', Date.now(), 'outside', revision);
         webviewPanel.webview.postMessage({ type: 'DOC_CHANGED', text: newText, revision });
       }
     });

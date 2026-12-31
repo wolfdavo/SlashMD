@@ -25,6 +25,7 @@ export class Sync {
 
   /** The host put this update, and with it all earlier ones, in the file */
   accepted(id: number): void {
+    ((window as any).DIAG ??= []).push([Date.now(), 'accepted', id]);
     while (this.pending.length > 0 && this.pending[0].id <= id) {
       this.inFile = this.pending.shift()!.text;
     }
@@ -32,6 +33,7 @@ export class Sync {
 
   /** The file was loaded or changed. Returns what the editor, which now has `current`, should show. */
   receive({ text, revision }: FileContent, current: string): string {
+    ((window as any).DIAG ??= []).push([Date.now(), 'receive', revision, text === current]);
     const base = this.inFile;
     this.inFile = text;
     this.revision = revision;
@@ -50,6 +52,7 @@ export class Sync {
   /** Send the editor's text to the file if it changed. Returns whether it did. */
   send(text: string): boolean {
     const latest = this.pending.length > 0 ? this.pending[this.pending.length - 1].text : this.inFile;
+    ((window as any).DIAG ??= []).push([Date.now(), 'syncsend', text === latest, this.revision, this.pending.length, text.slice(150, 330)]);
     if (text === latest) return false;
     const id = ++this.lastId;
     this.pending.push({ id, text });
