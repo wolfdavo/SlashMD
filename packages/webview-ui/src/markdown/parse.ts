@@ -1,7 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfm } from 'micromark-extension-gfm';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
-import type { Root, Content, PhrasingContent } from 'mdast';
+import type { Root, Content, Html, Parent, PhrasingContent, Table } from 'mdast';
 
 export interface ParseOptions {
   mathEnabled?: boolean;
@@ -16,8 +16,38 @@ export function parseMarkdown(text: string, _options: ParseOptions = {}): ParseR
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
+  keepUnevenTables(root, text);
 
   return { root };
+}
+
+/** HTML nodes marked with this hold Markdown that must be shown as source, not interpreted */
+export const isSource = (node: Html) => (node.data as { source?: boolean } | undefined)?.source === true;
+
+// A row with more cells than the header is usually a `|` in inline code that should have been
+// `\|`. The extra cells don't belong to any column, and writing the table back would add columns
+// and escape the halves of the code, so replace these tables with their source.
+function keepUnevenTables(parent: Parent, text: string): void {
+  parent.children.forEach((node, i) => {
+    if (node.type === 'table' && isUneven(node)) {
+      const source = text
+        .slice(node.position!.start.offset, node.position!.end.offset)
+        // Inside quotes and lists, every line but the first starts with their prefix
+        .replace(/\n[ \t>]*/g, '\n');
+      parent.children[i] = {
+        type: 'html',
+        value: source,
+        position: node.position,
+        data: { source: true } as Html['data'],
+      };
+    } else if ('children' in node) {
+      keepUnevenTables(node, text);
+    }
+  });
+}
+
+function isUneven({ children: [header, ...rows] }: Table): boolean {
+  return rows.some((row) => row.children.length > header.children.length);
 }
 
 // Type guards for mdast nodes

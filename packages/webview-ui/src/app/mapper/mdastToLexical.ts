@@ -27,6 +27,7 @@ import {
 import { $createTableNode, $createTableRowNode, $createTableCellNode, TableNode, TableRowNode, TableCellNode, TableCellHeaderStates } from '@lexical/table';
 import type { BlockContent, Content, DefinitionContent, PhrasingContent, List, ListItem, Table, TableRow, TableCell, Heading, Paragraph, Blockquote, Code, Image, Link, Html } from 'mdast';
 import DOMPurify from 'dompurify';
+import { isSource } from '../../markdown/parse';
 import { registerCodeLanguage, SOURCE_LANGUAGE } from '../editor/codeLanguages';
 import { stringifyMarkdown } from '../../markdown/stringify';
 
@@ -400,6 +401,8 @@ function convertTableCell(
  * Only allows specific safe tags and attributes
  */
 function convertHtml(node: Html): LexicalBlockNode {
+  if (isSource(node)) return createSourceBlock(node.value);
+
   const html = node.value.trim();
 
   // Toggle/details blocks are handled by groupToggles
