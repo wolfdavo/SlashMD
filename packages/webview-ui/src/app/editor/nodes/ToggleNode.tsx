@@ -13,6 +13,9 @@ import {
   Spread,
 } from 'lexical';
 
+/** Shows the content of a closed toggle, without opening it in the file */
+export const REVEALED_CLASS = 'toggle-container--revealed';
+
 // ==================== ToggleContainerNode ====================
 // The outer wrapper that contains the title and content
 
@@ -183,36 +186,6 @@ export class ToggleTitleNode extends ElementNode {
     return true;
   }
 
-  // Prevent inserting nodes that aren't allowed
-  insertNewAfter(_: RangeSelection, restoreSelection?: boolean): null | ElementNode {
-    const containerNode = this.getParentOrThrow();
-
-    if (!$isToggleContainerNode(containerNode)) {
-      throw new Error('ToggleTitleNode must be a child of ToggleContainerNode');
-    }
-
-    // If closed, open it
-    if (!containerNode.getOpen()) {
-      containerNode.toggleOpen();
-    }
-
-    // Find or create content node
-    const children = containerNode.getChildren();
-    const contentNode = children.find($isToggleContentNode);
-
-    if (contentNode) {
-      const firstChild = contentNode.getFirstChild();
-      if (firstChild) {
-        firstChild.selectStart();
-      } else {
-        const paragraph = $createParagraphNode();
-        contentNode.append(paragraph);
-        paragraph.selectStart();
-      }
-    }
-
-    return null;
-  }
 }
 
 function convertSummaryElement(): DOMConversionOutput | null {

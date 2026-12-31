@@ -19,6 +19,7 @@ import { $isCodeNode } from '@lexical/code';
 import type { Content } from 'mdast';
 import { parseMarkdown } from '../../markdown/parse';
 import { stringifyMarkdown } from '../../markdown/stringify';
+import { $isToggleContainerNode } from '../editor/nodes';
 import { convertLexicalNode } from './lexicalToMdast';
 import { convertBlocks, createSourceBlock, type ConvertedBlock } from './mdastToLexical';
 
@@ -212,10 +213,12 @@ export function exportMarkdown(editor: LexicalEditor): string {
       const content = convertLexicalNode(node);
       const original = blocks.get(node.getKey());
       const last = parts[parts.length - 1];
-      // Code and HTML at the end of a file may be unclosed, and would swallow what follows
+      // Code and HTML at the end of a file may be unclosed, and would swallow what follows.
+      // A toggle is always closed.
       const mayBeUnclosed =
         original?.index === gaps.length - 2 &&
         i < nodes.length - 1 &&
+        !$isToggleContainerNode(node) &&
         (content[0].type === 'code' || content[0].type === 'html');
       if (original && !mayBeUnclosed && render(content) === original.rendered) {
         parts.push({ original });

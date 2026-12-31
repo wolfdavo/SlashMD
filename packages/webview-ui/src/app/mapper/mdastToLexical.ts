@@ -59,11 +59,15 @@ export function convertBlocks(children: Content[]): ConvertedBlock[] {
     const first = isToggle ? block.first : block;
     const last = isToggle ? block.last : block;
     return {
-      node: isToggle ? convertToggle(block) : convertBlockNode(block),
+      node: convertBlock(block),
       start: first.position!.start.offset!,
       end: last.position!.end.offset!,
     };
   });
+}
+
+function convertBlock(block: Content | Toggle): LexicalBlockNode {
+  return block.type === 'toggle' ? convertToggle(block) : convertBlockNode(block);
 }
 
 // A <details> block together with the mdast nodes between its tags
@@ -458,8 +462,8 @@ function convertToggle(toggle: Toggle): ToggleContainerNode {
     content.append($createParagraphNode());
   } else {
     // Convert each content node to Lexical nodes
-    for (const contentNode of toggle.content) {
-      content.append(convertBlockNode(contentNode));
+    for (const block of groupToggles(toggle.content)) {
+      content.append(convertBlock(block));
     }
   }
 

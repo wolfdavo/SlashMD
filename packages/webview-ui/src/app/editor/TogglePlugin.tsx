@@ -1,20 +1,94 @@
 import { useEffect } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { $findMatchingParent, mergeRegister } from '@lexical/utils';
 import {
-  $getNodeByKey,
-  $getRoot,
+  $createParagraphNode,
+  $getNearestNodeFromDOMNode,
+  $isElementNode,
+  $isParagraphNode,
   COMMAND_PRIORITY_LOW,
+  INSERT_LINE_BREAK_COMMAND,
+  INSERT_PARAGRAPH_COMMAND,
   KEY_ARROW_DOWN_COMMAND,
   KEY_ARROW_UP_COMMAND,
   $getSelection,
   $isRangeSelection,
+  type LexicalNode,
+  type PointType,
+  type RangeSelection,
 } from 'lexical';
 import {
   $isToggleContainerNode,
   $isToggleTitleNode,
   $isToggleContentNode,
-  ToggleContainerNode,
+  ToggleContentNode,
 } from './nodes';
+import { REVEALED_CLASS } from './nodes/ToggleNode';
+
+function $getContent(toggle: LexicalNode | null): ToggleContentNode | undefined {
+  return $isToggleContainerNode(toggle) ? toggle.getChildren().find($isToggleContentNode) : undefined;
+}
+
+/** Enter in a title continues in the content, taking along the text after the caret */
+function $leaveTitle(selection: RangeSelection): boolean {
+  const $getTitle = (point: PointType) => $findMatchingParent(point.getNode(), $isToggleTitleNode);
+  // The selection can include other blocks, so only then look where the caret is
+  if (!selection.isCollapsed() && ($getTitle(selection.anchor) || $getTitle(selection.focus))) {
+    selection.removeText();
+  }
+  const title = $getTitle(selection.anchor);
+  const toggle = title?.getParent() ?? null;
+  const content = $getContent(toggle);
+  if (!title || !$isToggleContainerNode(toggle) || !content) return false;
+
+  const isAtStart = selection.anchor.offset === 0 && !selection.anchor.getNode().getPreviousSibling();
+  if (isAtStart && title.getTextContent()) {
+    // Like in other blocks, make room above
+    toggle.insertBefore($createParagraphNode());
+    return true;
+  }
+
+  const paragraph = selection.insertParagraph() ?? $createParagraphNode();
+  const first = content.getFirstChild();
+  if (!first) content.append(paragraph);
+  else if ($isParagraphNode(first) && first.isEmpty()) first.replace(paragraph);
+  else first.insertBefore(paragraph);
+  paragraph.selectStart();
+  toggle.setOpen(true);
+  return true;
+}
+
+/** Enter in an empty last paragraph continues below the toggle, as in lists and quotes */
+function $leaveContent(selection: RangeSelection): boolean {
+  const paragraph = selection.anchor.getNode();
+  const content = paragraph.getParent();
+  if (!selection.isCollapsed() || !$isParagraphNode(paragraph) || !paragraph.isEmpty()) return false;
+  if (!$isToggleContentNode(content) || paragraph.getNextSibling()) return false;
+
+  const below = $createParagraphNode();
+  content.getParentOrThrow().insertAfter(below);
+  below.selectStart();
+  if (paragraph.getPreviousSibling()) paragraph.remove();
+  return true;
+}
+
+/** Without this there is no way to continue below a toggle at the end of the document */
+function $moveBelowLastToggle(selection: RangeSelection): boolean {
+  const { anchor } = selection;
+  const content = $findMatchingParent(anchor.getNode(), $isToggleContentNode);
+  const toggle = content?.getParent();
+  if (!selection.isCollapsed() || !content || !toggle || toggle.getNextSibling()) return false;
+
+  const last = content.getLastDescendant() ?? content;
+  const node = anchor.getNode();
+  const size = $isElementNode(node) ? node.getChildrenSize() : node.getTextContentSize();
+  if (anchor.offset !== size || (node !== last && node !== last.getParent())) return false;
+
+  const below = $createParagraphNode();
+  toggle.insertAfter(below);
+  below.selectStart();
+  return true;
+}
 
 export function TogglePlugin(): null {
   const [editor] = useLexicalComposerContext();
@@ -42,37 +116,15 @@ export function TogglePlugin(): null {
       const container = toggleTitle.closest('.toggle-container') as HTMLElement;
       if (!container) return;
 
-      // Find the corresponding Lexical node by traversing editor state
+      // Search shows closed toggles without opening them. A click hides their content again.
+      if (container.classList.contains(REVEALED_CLASS)) {
+        container.classList.remove(REVEALED_CLASS);
+        if (!container.classList.contains('toggle-container--open')) return;
+      }
+
       editor.update(() => {
-        const root = $getRoot();
-
-        // Walk through all nodes to find toggle containers
-        const findToggleContainer = (element: HTMLElement): ToggleContainerNode | null => {
-          // Try to get the node key from the element
-          const key = element.getAttribute('data-lexical-node-key');
-          if (key) {
-            const node = $getNodeByKey(key);
-            if ($isToggleContainerNode(node)) {
-              return node;
-            }
-          }
-
-          // Fallback: search for the toggle container by matching DOM elements
-          for (const child of root.getChildren()) {
-            if ($isToggleContainerNode(child)) {
-              const domElement = editor.getElementByKey(child.getKey());
-              if (domElement === container) {
-                return child;
-              }
-            }
-          }
-          return null;
-        };
-
-        const toggleNode = findToggleContainer(container);
-        if (toggleNode) {
-          toggleNode.toggleOpen();
-        }
+        const node = $getNearestNodeFromDOMNode(container);
+        if ($isToggleContainerNode(node)) node.toggleOpen();
       });
     };
 
@@ -85,11 +137,30 @@ export function TogglePlugin(): null {
     }
   }, [editor]);
 
+  useEffect(() => {
+    const leave = () => {
+      const selection = $getSelection();
+      return $isRangeSelection(selection) && ($leaveTitle(selection) || $leaveContent(selection));
+    };
+    const stayOnOneLine = () => {
+      const selection = $getSelection();
+      return $isRangeSelection(selection) && $leaveTitle(selection);
+    };
+    return mergeRegister(
+      editor.registerCommand(INSERT_PARAGRAPH_COMMAND, leave, COMMAND_PRIORITY_LOW),
+      editor.registerCommand(INSERT_LINE_BREAK_COMMAND, stayOnOneLine, COMMAND_PRIORITY_LOW)
+    );
+  }, [editor]);
+
   // Handle arrow key navigation between title and content
   useEffect(() => {
-    const handleArrowDown = () => {
+    const handleArrowDown = (event: KeyboardEvent) => {
       const selection = $getSelection();
       if (!$isRangeSelection(selection)) return false;
+      if (!event.shiftKey && $moveBelowLastToggle(selection)) {
+        event.preventDefault();
+        return true;
+      }
 
       const anchorNode = selection.anchor.getNode();
 

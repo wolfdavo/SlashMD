@@ -775,7 +775,8 @@ body {
   cursor: pointer;
 }
 
-.toggle-container--open .toggle-title::before {
+.toggle-container--open > .toggle-title::before,
+.toggle-container--revealed > .toggle-title::before {
   transform: translateY(-50%) rotate(90deg);
 }
 
@@ -808,7 +809,8 @@ body {
   border-top: 1px solid var(--vscode-border);
 }
 
-.toggle-container--open .toggle-content-area {
+.toggle-container--open > .toggle-content-area,
+.toggle-container--revealed > .toggle-content-area {
   display: block;
 }
 
@@ -1589,31 +1591,11 @@ input[type=checkbox]:focus:not(:focus-visible) {
   color: var(--vscode-errorForeground, #f44336);
 }
 
-/* Search Highlight Layer */
-.search-highlight-layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  z-index: 1;
+/* Search matches, see SearchPlugin */
+::highlight(search-match) {
+  background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, 0.33));
 }
 
-.search-highlight {
-  position: absolute;
-  background: rgba(255, 213, 0, 0.4);
-  border-radius: 2px;
-  mix-blend-mode: multiply;
-}
-
-/* Dark theme adjustment */
-@media (prefers-color-scheme: dark) {
-  .search-highlight {
-    background: rgba(255, 213, 0, 0.3);
-    mix-blend-mode: screen;
-  }
-}
-
-.search-highlight.current {
-  background: rgba(255, 153, 0, 0.6);
-  outline: 2px solid rgba(255, 153, 0, 0.8);
+::highlight(search-current) {
+  background-color: var(--vscode-editor-findMatchBackground, rgba(255, 153, 0, 0.6));
 }

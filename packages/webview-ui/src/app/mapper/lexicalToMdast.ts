@@ -370,7 +370,8 @@ function convertToggleContainerNode(node: ToggleContainerNode): Content[] {
   for (const child of node.getChildren()) {
     if ($isToggleTitleNode(child)) {
       // Extract text from title
-      summaryText = child.getTextContent();
+      // A blank line would end the HTML block, and break the toggle apart
+      summaryText = child.getTextContent().replace(/\s*\n\s*/g, ' ').trim();
     } else if ($isToggleContentNode(child)) {
       // Convert content children to mdast
       for (const contentChild of child.getChildren()) {
