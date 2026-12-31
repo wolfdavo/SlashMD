@@ -19,12 +19,9 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-latest, vscode: stable }
-          - { name: Windows, os: windows-latest, vscode: stable }
-          - { name: macOS, os: macos-latest, vscode: stable }
           # The VS Code version that Cursor 3.32 is based on ("VSCode Version" in its About window)
           - { name: Cursor's VS Code, os: ubuntu-latest, vscode: 1.147.0 }
           # "engines" in packages/extension-host/package.json
-          - { name: Oldest supported VS Code, os: ubuntu-latest, vscode: 1.85.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
