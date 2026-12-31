@@ -656,7 +656,22 @@ describe('what was typed is sent', () => {
     vi.setSystemTime(Date.now() + 2);
     await act(async () => editor.update(() => void $getRoot().selectEnd().insertText('B')));
     await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    expect(file).toMatch(/^one AB?\n$/);
+    await settle();
     expect(file).toBe('one AB\n');
+  });
+
+  it('regularly during non-stop typing, even if the browser holds back timers', async () => {
+    const editor = await open('one\n');
+    const timers = vi.spyOn(window, 'setTimeout').mockImplementation(() => 0 as never);
+    for (let i = 0; i < 30; i++) {
+      vi.setSystemTime(Date.now() + 50);
+      await act(async () => editor.update(() => void $getRoot().selectEnd().insertText('x')));
+    }
+    timers.mockRestore();
+    const texts = postMessage.mock.calls.map(([message]) => message.text).filter((sent) => sent?.startsWith('onex'));
+    expect(texts[0]).toBe('onex\n');
+    expect(texts.at(-1)!.length).toBeGreaterThan(20);
   });
 
   it('when VS Code is about to save the file', async () => {
