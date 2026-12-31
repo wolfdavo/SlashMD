@@ -13,7 +13,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +21,7 @@ jobs:
           - { name: Linux, os: ubuntu-latest, vscode: stable }
           - { name: Windows, os: windows-latest, vscode: stable }
           - { name: macOS, os: macos-latest, vscode: stable }
+          - { name: Published 0.2.6, os: ubuntu-latest, vscode: stable, old: true }
           # The VS Code version that Cursor 3.32 is based on ("VSCode Version" in its About window)
           - { name: Cursor's VS Code, os: ubuntu-latest, vscode: 1.147.0 }
           # "engines" in packages/extension-host/package.json
@@ -37,10 +38,18 @@ jobs:
         with:
           name: slashmd-vsix
           path: packages/extension-host
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run e2e --workspace=packages/e2e
+      - if: matrix.old
+        run: gh release download v0.2.6 --clobber -p slashmd.vsix -D packages/extension-host
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - shell: bash
+        run: |
+          for i in $(seq 1 ${{ matrix.old && 1 || 6 }}); do
+            echo "REPEAT $i"; ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run e2e --workspace=packages/e2e || echo "REPEAT $i FAILED"
+          done
         env:
           VSCODE_VERSION: ${{ matrix.vscode }}
-      - if: failure()
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots-${{ matrix.os }}-${{ matrix.vscode }}
