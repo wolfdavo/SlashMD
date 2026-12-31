@@ -78,7 +78,8 @@ export class AssetService {
     return normalized;
   }
 
-  async writeAsset(dataUri: string, suggestedName?: string): Promise<string> {
+  /** Saves the image and returns where it was saved */
+  async writeAsset(dataUri: string, suggestedName?: string): Promise<vscode.Uri> {
     if (!this.workspaceFolder) {
       throw new Error('No workspace folder available');
     }
@@ -181,12 +182,6 @@ export class AssetService {
       }
     }
 
-    // Return relative path from workspace root
-    const relativePath = path.posix.join(
-      assetsFolder,
-      path.basename(finalUri.fsPath)
-    );
-
-    return relativePath;
+    return finalUri;
   }
 }
