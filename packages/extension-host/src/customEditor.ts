@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
 import { generateNonce, buildCsp } from './csp';
 import { getSettings, getThemeOverrides } from './types';
 import { AssetService } from './assetService';
@@ -168,20 +169,19 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
           case 'WRITE_ASSET':
             if (message.dataUri) {
               try {
-                const relPath = await assetService.writeAsset(
+                const fileUri = await assetService.writeAsset(
                   message.dataUri,
                   message.suggestedName
                 );
-                // Convert relative path to webview URI for display
-                let webviewUri = relPath;
-                if (workspaceFolder) {
-                  const fileUri = vscode.Uri.joinPath(workspaceFolder.uri, relPath);
-                  webviewUri = webviewPanel.webview.asWebviewUri(fileUri).toString();
-                }
+                // The path in the Markdown has to start where image paths are resolved from
+                const base =
+                  workspaceFolder && getSettings().imagePathResolution === 'workspace'
+                    ? workspaceFolder.uri
+                    : vscode.Uri.joinPath(document.uri, '..');
                 webviewPanel.webview.postMessage({
                   type: 'ASSET_WRITTEN',
-                  relPath,
-                  webviewUri,
+                  relPath: path.posix.relative(base.path, fileUri.path),
+                  webviewUri: webviewPanel.webview.asWebviewUri(fileUri).toString(),
                 });
               } catch (error) {
                 webviewPanel.webview.postMessage({

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { $isTableCellNode } from '@lexical/table';
+import { $findMatchingParent } from '@lexical/utils';
 import {
   $getSelection,
   $isRangeSelection,
@@ -55,7 +57,8 @@ export function SlashMenuPlugin() {
         const anchor = selection.anchor;
         const anchorNode = anchor.getNode();
 
-        if (!(anchorNode instanceof TextNode)) {
+        // Table cells can't hold the blocks that the menu inserts
+        if (!(anchorNode instanceof TextNode) || $findMatchingParent(anchorNode, $isTableCellNode)) {
           if (menuStateRef.current.isOpen) {
             closeMenu();
           }

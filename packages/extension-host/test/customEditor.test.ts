@@ -6,10 +6,14 @@ type Listener = (event: any) => void;
 const mock = vi.hoisted(() => ({
   text: '',
   rejectEdits: false,
+  workspace: undefined as { uri: { path: string } } | undefined,
+  settings: {} as Record<string, unknown>,
+  files: [] as string[],
   listeners: new Set<(event: any) => void>(),
 }));
 
-vi.mock('vscode', () => {
+vi.mock('vscode', async () => {
+  const { posix } = await import('node:path');
   const disposable = { dispose() {} };
   class Range {
     constructor(public sl: number, public sc: number, public el: number, public ec: number) {}
@@ -20,19 +24,24 @@ vi.mock('vscode', () => {
       this.edits.push({ range, text });
     }
   }
-  const uri = (path: string) => ({ path, toString: () => path });
+  const uri = (path: string) => ({ path, fsPath: path, toString: () => path });
   return {
     Range,
     WorkspaceEdit,
     ColorThemeKind: { Dark: 2, Light: 1, HighContrast: 3, HighContrastLight: 4 },
-    Uri: { joinPath: (base: { path: string }, ...rest: string[]) => uri([base.path, ...rest].join('/')) },
+    Uri: { joinPath: (base: { path: string }, ...rest: string[]) => uri(posix.join(base.path, ...rest)) },
     window: {
       activeColorTheme: { kind: 2 },
       onDidChangeActiveColorTheme: () => disposable,
     },
     workspace: {
-      getWorkspaceFolder: () => undefined,
-      getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
+      getWorkspaceFolder: () => mock.workspace,
+      getConfiguration: () => ({ get: (key: string, fallback: unknown) => mock.settings[key] ?? fallback }),
+      fs: {
+        stat: async () => Promise.reject(new Error('not found')),
+        createDirectory: async () => {},
+        writeFile: async ({ path }: { path: string }) => void mock.files.push(path),
+      },
       onDidChangeConfiguration: () => disposable,
       onDidChangeTextDocument: (listener: Listener) => {
         mock.listeners.add(listener);
@@ -99,6 +108,23 @@ beforeEach(() => {
 });
 
 describe('SlashMDEditorProvider', () => {
+  it.each([
+    ['document', '../assets/pic.png'],
+    ['workspace', 'assets/pic.png'],
+  ])('writes image paths that resolve from the %s', async (resolution, relPath) => {
+    mock.workspace = { uri: { path: '/' } };
+    mock.settings = { 'assets.imagePathResolution': resolution };
+    mock.files = [];
+    await open('a\r\n');
+    await receive({ type: 'WRITE_ASSET', dataUri: 'data:image/png;base64,AAAA', suggestedName: 'pic.png' });
+    mock.workspace = undefined;
+    mock.settings = {};
+
+    expect(mock.files).toEqual(['/assets/pic.png']);
+    const message = sent.find(({ type }) => type === 'ASSET_WRITTEN') as unknown as Record<string, unknown>;
+    expect(message).toMatchObject({ relPath, webviewUri: '/assets/pic.png' });
+  });
+
   it('sends the document with LF line endings', async () => {
     await open('a\r\nb\r\n');
     await receive({ type: 'REQUEST_INIT' });

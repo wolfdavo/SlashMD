@@ -16,7 +16,7 @@ import { ListNode, ListItemNode } from '@lexical/list';
 import { CodeNode, CodeHighlightNode, registerCodeHighlighting } from '@lexical/code';
 import { LinkNode, AutoLinkNode } from '@lexical/link';
 import { TableNode, TableRowNode, TableCellNode } from '@lexical/table';
-import { EditorState, LexicalEditor } from 'lexical';
+import { CLEAR_HISTORY_COMMAND, EditorState, LexicalEditor } from 'lexical';
 
 import { Toolbar } from './Toolbar';
 import { SlashMenuPlugin } from './SlashMenuPlugin';
@@ -39,6 +39,7 @@ import {
   RawMarkdownNode,
 } from './nodes';
 import { loadMarkdown, exportMarkdown } from '../mapper';
+import { mergeText } from '../mergeText';
 import { codeTokenizer } from './codeLanguages';
 import type { ImagePathResolution } from '../../types';
 
@@ -181,36 +182,52 @@ function AutoFocusPlugin() {
 // Plugin to load the file's content, initially and whenever it changes outside the editor
 function LoadContentPlugin({
   content,
-  lastInternalUpdate,
   currentContent,
+  onChange,
 }: {
   content: { text: string };
-  lastInternalUpdate: React.MutableRefObject<number>;
   currentContent: React.MutableRefObject<string | null>;
+  onChange: (text: string) => void;
 }) {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    // Don't replace the content while the user is typing
-    if (Date.now() - lastInternalUpdate.current < 500) return;
-    if (content.text === currentContent.current) return;
+    const base = currentContent.current;
+    if (content.text === base) return;
 
-    loadMarkdown(editor, content.text);
+    let text = content.text;
+    if (base !== null) {
+      const typed = exportMarkdown(editor);
+      // Undo reaches both the editor and VS Code, which then tells us what we already know
+      if (typed === text) {
+        currentContent.current = text;
+        return;
+      }
+      // Keep what was typed since the last update
+      if (typed !== base) text = mergeText(base, typed, text);
+    }
+
+    // Undoing past this point would revert someone else's change. VS Code's own undo can do that.
+    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+    loadMarkdown(editor, text);
     // Only what differs from this is a change by the user. Opening a file must not modify it.
     currentContent.current = exportMarkdown(editor);
-  }, [editor, content, lastInternalUpdate, currentContent]);
+    if (text !== content.text) onChange(currentContent.current);
+  }, [editor, content, currentContent, onChange]);
 
   return null;
 }
 
 // Debounce delay in ms - balances responsiveness with performance
 const DEBOUNCE_DELAY = 100;
+// Send an update at least this often, however fast the user types
+const MAX_DELAY = 500;
 
 export function Editor({ content, onChange, assetBaseUri, documentDirUri, imagePathResolution }: EditorProps) {
-  const lastInternalUpdate = useRef<number>(0);
   // The Markdown that the editor and the file last agreed on
   const currentContentRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
+  const firstPendingRef = useRef(0);
   const pendingEditorRef = useRef<LexicalEditor | null>(null);
 
   const assetContextValue = useMemo(
@@ -235,9 +252,12 @@ export function Editor({ content, onChange, assetBaseUri, documentDirUri, imageP
       // Clear existing timer
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
+      } else {
+        firstPendingRef.current = Date.now();
       }
 
       // Debounce the expensive mdast conversion
+      const remaining = firstPendingRef.current + MAX_DELAY - Date.now();
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
         const pendingEditor = pendingEditorRef.current;
@@ -248,10 +268,9 @@ export function Editor({ content, onChange, assetBaseUri, documentDirUri, imageP
         // Only notify if content actually changed
         if (markdown !== currentContentRef.current) {
           currentContentRef.current = markdown;
-          lastInternalUpdate.current = Date.now();
           onChange(markdown);
         }
-      }, DEBOUNCE_DELAY);
+      }, Math.max(0, Math.min(DEBOUNCE_DELAY, remaining)));
     },
     [onChange]
   );
@@ -289,8 +308,8 @@ export function Editor({ content, onChange, assetBaseUri, documentDirUri, imageP
             <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
             <LoadContentPlugin
               content={content}
-              lastInternalUpdate={lastInternalUpdate}
               currentContent={currentContentRef}
+              onChange={onChange}
             />
             <AutoFocusPlugin />
             <SlashMenuPlugin />

@@ -1,4 +1,6 @@
 import {
+  $isDecoratorNode,
+  $isElementNode,
   $isLineBreakNode,
   $isTextNode,
   $isParagraphNode,
@@ -24,6 +26,7 @@ import {
 } from '../editor/nodes';
 import { PLAIN_LANGUAGE, SOURCE_LANGUAGE } from '../editor/codeLanguages';
 import type {
+  BlockContent,
   Content,
   PhrasingContent,
   Paragraph,
@@ -126,8 +129,8 @@ function convertQuoteNode(node: ElementNode): Blockquote {
 
 // The inverse of convertNestedBlocks in mdastToLexical: split the content of a quote or list item
 // into paragraphs at empty lines, and separate out blocks that are kept as source.
-function convertNestedBlocks(nodes: LexicalNode[]): (Paragraph | Html)[] {
-  const result: (Paragraph | Html)[] = [];
+function convertNestedBlocks(nodes: LexicalNode[]): BlockContent[] {
+  const result: BlockContent[] = [];
   let line: LexicalNode[] = [];
 
   const endParagraph = () => {
@@ -141,6 +144,10 @@ function convertNestedBlocks(nodes: LexicalNode[]): (Paragraph | Html)[] {
     if ($isRawMarkdownNode(node) && node.isBlock()) {
       endParagraph();
       result.push({ type: 'html', value: node.getTextContent() });
+    } else if (isBlock(node)) {
+      // Not something we put there, but pasting can
+      endParagraph();
+      result.push(...(convertLexicalNode(node) as BlockContent[]));
     } else if ($isLineBreakNode(node) && $isLineBreakNode(nodes[i + 1])) {
       endParagraph();
     } else if (!$isLineBreakNode(node) || line.length > 0) {
@@ -261,105 +268,97 @@ function convertTableRowNode(node: TableRowNode): TableRow {
   };
 }
 
+// A cell is a single line in Markdown, so what is on lines of its own in the editor is separated
+// by <br>
 function convertTableCellNode(node: TableCellNode): TableCell {
-  const children: PhrasingContent[] = [];
-
-  for (const child of node.getChildren()) {
-    if ($isParagraphNode(child)) {
-      children.push(...convertInlineChildren(child));
-    }
-  }
+  const lines = convertToLines(node);
+  while (lines.length > 0 && lines[lines.length - 1].length === 0) lines.pop();
+  const children = lines.flatMap((line, i) => (i === 0 ? line : [LINE_BREAK, ...line]));
 
   return {
     type: 'tableCell',
-    children: children.length > 0 ? children : [{ type: 'text', value: '' }],
+    children: children.length > 0 ? children.map(breaksToHtml) : [{ type: 'text', value: '' }],
   };
+}
+
+const LINE_BREAK: Html = { type: 'html', value: '<br>' };
+
+function breaksToHtml(node: PhrasingContent): PhrasingContent {
+  if (node.type === 'break') return LINE_BREAK;
+  if (!('children' in node)) return node;
+  return { ...node, children: node.children.map(breaksToHtml) } as PhrasingContent;
+}
+
+/** Reduce a block to lines of inline content, for places that can't hold blocks */
+function convertToLines(node: LexicalNode): PhrasingContent[][] {
+  if ($isCodeNode(node)) {
+    const lines = node.getTextContent().split('\n');
+    return lines.map((value) => (value ? [{ type: 'inlineCode', value }] : []));
+  }
+  if ($isImageNode(node)) return [[convertInlineImage(node)]];
+  if (!$isElementNode(node)) return [];
+
+  const lines: PhrasingContent[][] = [];
+  let inline: LexicalNode[] = [];
+  for (const child of node.getChildren()) {
+    if (isBlock(child)) {
+      if (inline.length > 0) lines.push(convertInlineNodes(inline));
+      inline = [];
+      lines.push(...convertToLines(child));
+    } else {
+      inline.push(child);
+    }
+  }
+  if (inline.length > 0 || lines.length === 0) lines.push(convertInlineNodes(inline));
+  return lines;
+}
+
+function isBlock(node: LexicalNode): boolean {
+  return ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
 }
 
 function convertImageNode(node: ImageNode): Paragraph | Html {
-  const width = node.getWidth();
-  const height = node.getHeight();
-
-  // If image has custom dimensions, output as HTML img tag
-  if (width || height) {
-    let html = `<img src="${node.getSrc()}" alt="${node.getAlt()}"`;
-    if (width) {
-      html += ` width="${width}"`;
-    }
-    if (height) {
-      html += ` height="${height}"`;
-    }
-    if (node.getTitle()) {
-      html += ` title="${node.getTitle()}"`;
-    }
-    html += '>';
-
-    return {
-      type: 'html',
-      value: html,
-    };
-  }
-
-  // Standard markdown image syntax
-  const image: Image = {
-    type: 'image',
-    url: node.getSrc(),
-    alt: node.getAlt(),
-    title: node.getTitle(),
-  };
-
-  return {
-    type: 'paragraph',
-    children: [image],
-  };
+  const image = convertInlineImage(node);
+  return image.type === 'html' ? image : { type: 'paragraph', children: [image] };
 }
 
+function convertInlineImage(node: ImageNode): Image | Html {
+  // An image that came from HTML may have more around it than the editor shows
+  const source = node.getSource();
+  if (source !== undefined) return { type: 'html', value: source };
+
+  const width = node.getWidth();
+  const height = node.getHeight();
+  const title = node.getTitle();
+
+  // Markdown has no syntax for dimensions
+  if (width || height) {
+    let html = `<img src="${escapeAttribute(node.getSrc())}" alt="${escapeAttribute(node.getAlt())}"`;
+    if (width) html += ` width="${width}"`;
+    if (height) html += ` height="${height}"`;
+    if (title) html += ` title="${escapeAttribute(title)}"`;
+    return { type: 'html', value: `${html}>` };
+  }
+
+  return { type: 'image', url: node.getSrc(), alt: node.getAlt(), title };
+}
+
+const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
 function convertCalloutNode(node: CalloutNode): Blockquote {
-  const calloutType = node.getCalloutType().toUpperCase();
-  const children: (Paragraph | Html)[] = [];
+  // As HTML, because the brackets would be escaped in text
+  const marker: Html = { type: 'html', value: `[!${node.getCalloutType().toUpperCase()}]` };
+  const [first, ...rest] = node.getChildren().flatMap(convertLexicalNode);
 
-  // Iterate through callout's children (paragraphs)
-  let isFirst = true;
-  for (const child of node.getChildren()) {
-    if ($isParagraphNode(child)) {
-      const inlineChildren = convertInlineChildren(child);
+  // Text goes on the line below the marker. Any other block would become part of that line, so
+  // then the marker needs a paragraph of its own.
+  const isEmpty = first?.type === 'paragraph' && first.children.every((c) => c.type === 'text' && !c.value);
+  const children: Content[] =
+    first?.type === 'paragraph' && !isEmpty
+      ? [{ type: 'paragraph', children: [marker, { type: 'text', value: '\n' }, ...first.children] }, ...rest]
+      : [{ type: 'paragraph', children: [marker] }, ...(first && !isEmpty ? [first] : []), ...rest];
 
-      if (isFirst) {
-        // First paragraph gets the [!TYPE] prefix
-        // As HTML, because the brackets would be escaped in text
-        const prefix: Html = { type: 'html', value: `[!${calloutType}]` };
-        const contentChildren: PhrasingContent[] = [prefix];
-
-        if (inlineChildren.length > 0) {
-          // Add newline before content if there is content
-          contentChildren.push({ type: 'text', value: '\n' });
-          contentChildren.push(...inlineChildren);
-        }
-
-        children.push({
-          type: 'paragraph',
-          children: contentChildren,
-        });
-        isFirst = false;
-      } else {
-        // Subsequent paragraphs are added as-is
-        children.push(convertParagraphNode(child));
-      }
-    }
-  }
-
-  // Ensure at least one paragraph with the type marker
-  if (children.length === 0) {
-    children.push({
-      type: 'paragraph',
-      children: [{ type: 'html', value: `[!${calloutType}]` }],
-    });
-  }
-
-  return {
-    type: 'blockquote',
-    children,
-  };
+  return { type: 'blockquote', children: children as Blockquote['children'] };
 }
 
 function convertToggleContainerNode(node: ToggleContainerNode): Content[] {
@@ -433,6 +432,12 @@ function convertInlineNodes(nodes: LexicalNode[]): PhrasingContent[] {
       pieces.push({ format: 0, content: convertLinkNode(node) });
     } else if ($isLineBreakNode(node)) {
       pieces.push({ format: 0, content: { type: 'break' } });
+    } else {
+      // An image, or a block where only inline content is expected
+      for (const line of convertToLines(node)) {
+        if (pieces.length > 0 && !$isImageNode(node)) pieces.push({ format: 0, content: { type: 'break' } });
+        pieces.push(...line.map((content) => ({ format: 0, content })));
+      }
     }
   }
 
