@@ -99,9 +99,11 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
 
       lastSyncedText = applying.text;
       if (await vscode.workspace.applyEdit(edit)) return accept();
+      // VS Code rejects edits to a document that has changed since. Either it already got the same
+      // text, for example because undo reaches both sides, or the webview gets the change.
+      const isAccepted = !applying;
       applying = undefined;
-      // VS Code rejects edits to a document that has changed since. The webview gets that change.
-      if (madeTo !== revision) return;
+      if (isAccepted || madeTo !== revision) return;
       lastSyncedText = normalizeEol(document.getText());
       throw new Error('VS Code rejected the edit');
     };

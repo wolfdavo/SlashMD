@@ -186,6 +186,14 @@ describe('SlashMDEditorProvider', () => {
     expect(mock.text).toBe('A\r\nb!\r\n');
   });
 
+  it('accepts an update when the document gets the same text first, as when both sides undo', async () => {
+    await open('a\r\nb\r\n');
+    mock.beforeEdit = () => setText('a\r\n');
+    await update('a\n');
+    expect(mock.text).toBe('a\r\n');
+    expect(sent).toEqual([{ type: 'TEXT_ACCEPTED', id: 1 }]);
+  });
+
   it('drops updates that were sent before the webview received a change', async () => {
     await open('a\r\nb\r\n');
     setText('A\r\nb\r\n');
