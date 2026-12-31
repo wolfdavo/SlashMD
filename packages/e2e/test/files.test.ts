@@ -58,7 +58,7 @@ let bad = 0;
 it('repeat', async () => {
     let host: string[] = [];
     editor.page.on('console', (m) => { const x = /DIAGHOST.*/.exec(m.text()); if (x) host.push(x[0]); });
-    for (let n = 0; n < 25; n++) {
+    for (let n = 0; n < 20; n++) {
       host = [];
       const file = await editor.open(`u${n}.md`, DOCUMENT);
       await file.caretAfter('star two');
@@ -69,14 +69,11 @@ it('repeat', async () => {
       await file.type('star three');
       const t1 = Date.now();
       await sleep(600);
+      const vis = await file.content.evaluate(() => document.visibilityState + ' focus=' + document.hasFocus() + ' lateness=' + Math.max(0, ...(window as any).DIAG.map((d: any, i: number, a: any[]) => d[1] === 'timer' && a[i - 1]?.[1] === 'change' ? d[0] - a[i - 1][0] - 100 : 0)));
+      console.log(`DIAG run ${n} flags=${process.env.FLAGS} ${vis}`);
       const ok = (await file.document()).text.includes('star three');
       await sleep(ok ? 0 : 3000);
-      if (ok && n > 0) continue;
       if (!ok) bad++;
-      const later = (await file.document()).text.includes('star three');
-      const all: any[] = [...(await file.content.evaluate(() => (window as any).DIAG)), ...(await editor.call<any[]>('changes')).filter((c) => c[1].endsWith(`u${n}.md`)).map((c) => [c[0], 'DOC', ...c.slice(1)]), ...host.map((h) => [Number(h.split(' ')[1]), 'HOST', h.slice(23)]), [t1, 'TYPED']];
-      console.log(`DIAG run ${n} ok=${ok} later=${later}`);
-      for (const [t, ...rest] of all.sort((a, b) => a[0] - b[0]).filter((x) => x[0] > t0 - 1000)) console.log(`DIAG ${n} ${t - t0} ${JSON.stringify(rest)}`);
     }
     console.log('DIAG bad', bad);
 }, 200000);

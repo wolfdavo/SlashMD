@@ -113,6 +113,7 @@ export class Editor {
         '--disable-workspace-trust',
         '--disable-telemetry',
         '--disable-gpu',
+        ...(process.env.FLAGS ? ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] : []),
         '--no-sandbox',
         '--use-inmemory-secretstorage',
         folder,
