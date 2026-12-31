@@ -7,8 +7,8 @@ import {
   CHECK_LIST,
   HEADING,
   QUOTE,
-  CODE,
 } from '@lexical/markdown';
+import { CODE_SHORTCUT } from './codeLanguages';
 
 /**
  * Plugin that enables markdown shortcuts for common block types.
@@ -33,7 +33,7 @@ export function MarkdownShortcutsPlugin(): null {
       CHECK_LIST,
       HEADING,
       QUOTE,
-      CODE,
+      CODE_SHORTCUT,
     ]);
   }, [editor]);
 

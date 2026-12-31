@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { generateNonce, buildCsp } from './csp';
 import { getSettings, getThemeOverrides } from './types';
 import { AssetService } from './assetService';
+import { computeDocumentEdit, normalizeEol } from './documentSync';
 import { UIToHostMessageSchema } from './validation';
 
 export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
@@ -59,12 +60,36 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
     console.log('SlashMD: Setting webview HTML, length:', html.length);
     webviewPanel.webview.html = html;
 
-    // Track if we're currently applying edits from the webview
-    let isApplyingEdits = false;
+    // The text (LF) that the webview and the document last agreed on. A document change that ends
+    // up at this text is the echo of our own edit; anything else came from outside the webview.
+    let lastSyncedText = normalizeEol(document.getText());
+
+    // Edits are applied one at a time, each computed against the document as it is by then
+    let editQueue: Promise<void> = Promise.resolve();
+
+    const applyWebviewText = async (newText: string) => {
+      const documentEdit = computeDocumentEdit(document.getText(), newText);
+      if (!documentEdit) return;
+
+      const { start, end } = documentEdit;
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        document.uri,
+        new vscode.Range(start.line, start.character, end.line, end.character),
+        documentEdit.newText
+      );
+
+      lastSyncedText = normalizeEol(newText);
+      if (!(await vscode.workspace.applyEdit(edit))) {
+        lastSyncedText = normalizeEol(document.getText());
+        throw new Error('VS Code rejected the edit');
+      }
+    };
 
     // Send document content to webview
     const sendDocumentToWebview = () => {
-      const text = document.getText();
+      const text = normalizeEol(document.getText());
+      lastSyncedText = text;
       console.log('SlashMD: Sending DOC_INIT to webview, text length:', text.length);
 
       // Generate base URI for resolving relative asset paths (workspace root)
@@ -125,27 +150,20 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
             break;
           }
 
-          case 'APPLY_TEXT_EDITS':
-            if (message.edits && message.edits.length > 0) {
-              isApplyingEdits = true;
-              const edit = new vscode.WorkspaceEdit();
-
-              for (const textEdit of message.edits) {
-                // Additional validation: ensure end >= start
-                if (textEdit.end < textEdit.start) {
-                  console.error('SlashMD: Invalid edit range: end < start');
-                  continue;
-                }
-                const startPos = document.positionAt(textEdit.start);
-                const endPos = document.positionAt(textEdit.end);
-                const range = new vscode.Range(startPos, endPos);
-                edit.replace(document.uri, range, textEdit.newText);
-              }
-
-              await vscode.workspace.applyEdit(edit);
-              isApplyingEdits = false;
-            }
+          case 'UPDATE_TEXT': {
+            const { text } = message;
+            editQueue = editQueue
+              .then(() => applyWebviewText(text))
+              .catch((error) => {
+                console.error('SlashMD: Failed to apply edit:', error);
+                webviewPanel.webview.postMessage({
+                  type: 'ERROR',
+                  message: 'SlashMD could not write your last change to the file.',
+                });
+              });
+            await editQueue;
             break;
+          }
 
           case 'WRITE_ASSET':
             if (message.dataUri) {
@@ -178,24 +196,15 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
       }
     );
 
-    // Track last sent content to avoid duplicate sends
-    let lastSentContent = document.getText();
-
     // Handle external document changes
     const changeDocumentSubscription = vscode.workspace.onDidChangeTextDocument((e) => {
-      if (e.document.uri.toString() === document.uri.toString() && !isApplyingEdits) {
-        // External change detected, sync to webview
-        if (e.contentChanges.length > 0) {
-          const newContent = document.getText();
-          // Only send if content actually changed (avoids echo from our own edits)
-          if (newContent !== lastSentContent) {
-            lastSentContent = newContent;
-            webviewPanel.webview.postMessage({
-              type: 'DOC_CHANGED',
-              text: newContent,
-            });
-          }
-        }
+      if (e.document.uri.toString() !== document.uri.toString() || e.contentChanges.length === 0) {
+        return;
+      }
+      const newText = normalizeEol(document.getText());
+      if (newText !== lastSyncedText) {
+        lastSyncedText = newText;
+        webviewPanel.webview.postMessage({ type: 'DOC_CHANGED', text: newText });
       }
     });
 

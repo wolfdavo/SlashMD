@@ -1,4 +1,4 @@
-import { VsCodeApi, UIToHostMessage, HostToUIMessage, TextEdit, validateHostToUIMessage } from './types';
+import { VsCodeApi, UIToHostMessage, HostToUIMessage, validateHostToUIMessage } from './types';
 
 // Singleton VS Code API instance
 let vscodeApi: VsCodeApi | null = null;
@@ -24,11 +24,8 @@ export function requestSettings(): void {
   postMessage({ type: 'REQUEST_SETTINGS' });
 }
 
-export function applyTextEdits(
-  edits: TextEdit[],
-  reason: 'typing' | 'drag' | 'paste' | 'format'
-): void {
-  postMessage({ type: 'APPLY_TEXT_EDITS', edits, reason });
+export function updateText(text: string): void {
+  postMessage({ type: 'UPDATE_TEXT', text });
 }
 
 export function writeAsset(dataUri: string, suggestedName?: string): void {

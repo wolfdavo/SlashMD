@@ -36,15 +36,15 @@ import {
   ToggleContentNode,
   ImageNode,
   HorizontalRuleNode,
+  RawMarkdownNode,
 } from './nodes';
-import { importMarkdownToLexical } from '../mapper/mdastToLexical';
-import { exportLexicalToMdast } from '../mapper/lexicalToMdast';
-import { parseMarkdown } from '../../markdown/parse';
-import { stringifyMarkdown } from '../../markdown/stringify';
+import { loadMarkdown, exportMarkdown } from '../mapper';
+import { codeTokenizer } from './codeLanguages';
 import type { ImagePathResolution } from '../../types';
 
 interface EditorProps {
-  initialContent: string;
+  /** The file's content. A new object means the file was loaded or changed outside the editor. */
+  content: { text: string };
   onChange: (markdown: string) => void;
   assetBaseUri?: string;
   documentDirUri?: string;
@@ -140,6 +140,7 @@ const editorNodes = [
   ToggleContentNode,
   ImageNode,
   HorizontalRuleNode,
+  RawMarkdownNode,
 ];
 
 // Plugin to enable syntax highlighting in code blocks
@@ -147,26 +148,8 @@ function CodeHighlightPlugin() {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    return registerCodeHighlighting(editor);
+    return registerCodeHighlighting(editor, codeTokenizer);
   }, [editor]);
-
-  return null;
-}
-
-// Plugin to initialize editor with markdown content
-function InitializePlugin({ content }: { content: string }) {
-  const [editor] = useLexicalComposerContext();
-  const hasInitialized = useRef(false);
-
-  useEffect(() => {
-    if (hasInitialized.current) return;
-    hasInitialized.current = true;
-
-    if (content) {
-      const { root } = parseMarkdown(content);
-      importMarkdownToLexical(editor, root);
-    }
-  }, [editor, content]);
 
   return null;
 }
@@ -195,45 +178,27 @@ function AutoFocusPlugin() {
   return null;
 }
 
-// Simple hash function for content comparison
-function simpleHash(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash; // Convert to 32bit integer
-  }
-  return hash;
-}
-
-// Plugin to handle content updates from extension host
-function ExternalUpdatePlugin({
+// Plugin to load the file's content, initially and whenever it changes outside the editor
+function LoadContentPlugin({
   content,
   lastInternalUpdate,
+  currentContent,
 }: {
-  content: string;
+  content: { text: string };
   lastInternalUpdate: React.MutableRefObject<number>;
+  currentContent: React.MutableRefObject<string | null>;
 }) {
   const [editor] = useLexicalComposerContext();
-  const lastContentHashRef = useRef<number>(0);
 
   useEffect(() => {
-    // Skip if this is our own update echoing back
-    const timeSinceUpdate = Date.now() - lastInternalUpdate.current;
-    if (timeSinceUpdate < 500) {
-      return;
-    }
+    // Don't replace the content while the user is typing
+    if (Date.now() - lastInternalUpdate.current < 500) return;
+    if (content.text === currentContent.current) return;
 
-    // Skip if content hash matches (content identical)
-    const contentHash = simpleHash(content);
-    if (contentHash === lastContentHashRef.current) {
-      return;
-    }
-    lastContentHashRef.current = contentHash;
-
-    const { root } = parseMarkdown(content);
-    importMarkdownToLexical(editor, root);
-  }, [editor, content, lastInternalUpdate]);
+    loadMarkdown(editor, content.text);
+    // Only what differs from this is a change by the user. Opening a file must not modify it.
+    currentContent.current = exportMarkdown(editor);
+  }, [editor, content, lastInternalUpdate, currentContent]);
 
   return null;
 }
@@ -241,9 +206,10 @@ function ExternalUpdatePlugin({
 // Debounce delay in ms - balances responsiveness with performance
 const DEBOUNCE_DELAY = 100;
 
-export function Editor({ initialContent, onChange, assetBaseUri, documentDirUri, imagePathResolution }: EditorProps) {
+export function Editor({ content, onChange, assetBaseUri, documentDirUri, imagePathResolution }: EditorProps) {
   const lastInternalUpdate = useRef<number>(0);
-  const currentContentRef = useRef<string>(initialContent);
+  // The Markdown that the editor and the file last agreed on
+  const currentContentRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const pendingEditorRef = useRef<LexicalEditor | null>(null);
 
@@ -277,8 +243,7 @@ export function Editor({ initialContent, onChange, assetBaseUri, documentDirUri,
         const pendingEditor = pendingEditorRef.current;
         if (!pendingEditor) return;
 
-        const mdast = exportLexicalToMdast(pendingEditor);
-        const markdown = stringifyMarkdown(mdast);
+        const markdown = exportMarkdown(pendingEditor);
 
         // Only notify if content actually changed
         if (markdown !== currentContentRef.current) {
@@ -322,12 +287,12 @@ export function Editor({ initialContent, onChange, assetBaseUri, documentDirUri,
             <TablePlugin />
             <CodeHighlightPlugin />
             <OnChangePlugin onChange={handleChange} ignoreSelectionChange />
-            <InitializePlugin content={initialContent} />
-            <AutoFocusPlugin />
-            <ExternalUpdatePlugin
-              content={initialContent}
+            <LoadContentPlugin
+              content={content}
               lastInternalUpdate={lastInternalUpdate}
+              currentContent={currentContentRef}
             />
+            <AutoFocusPlugin />
             <SlashMenuPlugin />
             <DragHandlePlugin />
             <MarkdownShortcutsPlugin />

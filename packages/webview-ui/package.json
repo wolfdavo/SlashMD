@@ -5,7 +5,8 @@
   "scripts": {
     "build": "node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --watch",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "test": "vitest run"
   },
   "dependencies": {
     "@lexical/code": "^0.14.0",
@@ -30,9 +31,12 @@
   },
   "devDependencies": {
     "@types/dompurify": "^3.0.5",
+    "@types/prismjs": "^1.26.6",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "esbuild": "^0.21.0",
-    "typescript": "^5.4.0"
+    "jsdom": "^26.1.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.7"
   }
 }

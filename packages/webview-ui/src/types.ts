@@ -17,12 +17,6 @@ export interface VsCodeApi {
 // ZOD SCHEMAS - Runtime validation
 // =============================================================================
 
-export const TextEditSchema = z.object({
-  start: z.number().int().min(0),
-  end: z.number().int().min(0),
-  newText: z.string().max(10_000_000),
-});
-
 // Code theme options
 export const CodeThemeSchema = z.enum(['auto', 'dark', 'light', 'github-dark', 'github-light', 'monokai']);
 
@@ -104,7 +98,6 @@ export const HostToUIMessageSchema = z.discriminatedUnion('type', [
 // TYPESCRIPT TYPES
 // =============================================================================
 
-export type TextEdit = z.infer<typeof TextEditSchema>;
 export type CodeTheme = z.infer<typeof CodeThemeSchema>;
 export type ImagePathResolution = z.infer<typeof ImagePathResolutionSchema>;
 export type ThemeOverrides = z.infer<typeof ThemeOverridesSchema>;
@@ -113,7 +106,7 @@ export type HostToUIMessage = z.infer<typeof HostToUIMessageSchema>;
 
 // UI → Host messages (outgoing, don't need validation)
 export type UIToHostMessage =
-  | { type: 'APPLY_TEXT_EDITS'; edits: TextEdit[]; reason: 'typing' | 'drag' | 'paste' | 'format' }
+  | { type: 'UPDATE_TEXT'; text: string }
   | { type: 'WRITE_ASSET'; dataUri: string; suggestedName?: string }
   | { type: 'REQUEST_INIT' }
   | { type: 'REQUEST_SETTINGS' };

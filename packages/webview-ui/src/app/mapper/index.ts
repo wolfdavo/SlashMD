@@ -1,2 +1,1 @@
-export { importMarkdownToLexical } from './mdastToLexical';
-export { exportLexicalToMdast } from './lexicalToMdast';
+export { loadMarkdown, exportMarkdown } from './markdownDocument';

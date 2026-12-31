@@ -236,6 +236,12 @@ body {
   list-style-type: none;
 }
 
+/* An indented list sits in a list item of its own, which has no checkbox */
+.editor-nested-listitem::before,
+.editor-nested-listitem::after {
+  content: none;
+}
+
 /* Quote */
 .editor-quote {
   margin: 8px 0;
@@ -411,6 +417,22 @@ body {
   padding: 2px 6px;
   border-radius: 3px;
   font-size: 0.9em;
+}
+
+/* Markdown source that can't be shown visually, kept as is */
+.raw-markdown {
+  font-family: 'Fira Code', 'Consolas', monospace;
+  font-size: 0.9em;
+  opacity: 0.75;
+}
+
+.raw-markdown-block {
+  display: block;
+  margin: 4px 0;
+  padding: 8px 12px;
+  background: var(--vscode-code-bg);
+  border-radius: 4px;
+  white-space: pre-wrap;
 }
 
 /* Links */

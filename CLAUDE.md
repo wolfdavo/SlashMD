@@ -41,6 +41,11 @@ npm run build --workspace=packages/webview-ui
 2. Press F5 in VS Code to launch the Extension Development Host (use "Run SlashMD Extension (with build)" configuration for fresh builds)
 3. Open any `.md` file to test the custom editor
 
+## CI and Releases
+
+- `.github/workflows/ci.yml` builds, tests and packages every pull request, and attaches the `.vsix`
+- `.github/workflows/release.yml` publishes to the VS Code Marketplace and Open VSX. Start it with `npm run release -- bump=patch` (or `minor`, `major`), and only when the user explicitly asks for a release. It uses trusted publishing (no stored tokens). The version comes from the latest git tag; `package.json` on `main` is not bumped
+
 ## Architecture
 
 ### Monorepo Structure (npm workspaces)
@@ -69,14 +74,16 @@ User ⇄ Webview (Lexical) ⇄ postMessage ⇄ Extension Host ⇄ TextDocument
 
 - `extension-host/src/customEditor.ts` - CustomTextEditorProvider implementation, webview initialization, message handling
 - `webview-ui/src/app/App.tsx` - Main React component, state management
+- `extension-host/src/documentSync.ts` - Computes the edit that makes the document match the webview's text
 - `webview-ui/src/app/mapper/` - mdast ⇄ Lexical node conversion
+- `webview-ui/src/app/mapper/markdownDocument.ts` - Loads and saves the whole document
 - `webview-ui/src/app/editor/` - Lexical config, toolbar, slash menu, drag handles
 - `webview-ui/src/app/editor/nodes/` - Custom Lexical nodes (CalloutNode, ToggleNode, ImageNode, etc.)
 - `shared/src/index.ts` - Messaging protocol types (`UIToHostMessage`, `HostToUIMessage`)
 
 ### Messaging Protocol
 
-UI → Host messages: `APPLY_TEXT_EDITS`, `WRITE_ASSET`, `REQUEST_INIT`, `REQUEST_SETTINGS`
+UI → Host messages: `UPDATE_TEXT`, `WRITE_ASSET`, `REQUEST_INIT`, `REQUEST_SETTINGS`
 Host → UI messages: `DOC_INIT`, `DOC_CHANGED`, `ASSET_WRITTEN`, `SETTINGS_CHANGED`, `ERROR`
 
 ## Technical Constraints
@@ -85,4 +92,6 @@ Host → UI messages: `DOC_INIT`, `DOC_CHANGED`, `ASSET_WRITTEN`, `SETTINGS_CHAN
 - Use only stable VS Code APIs (for Cursor compatibility)
 - Strict webview CSP - no remote code, all JS/CSS bundled
 - Underlying file must always be plain Markdown - no sidecar state
+- Never lose the user's content: opening a file must not modify it, editing one block must not rewrite the others, and Markdown that has no visual equivalent is kept as source (`RawMarkdownNode`, `createSourceBlock`). `webview-ui/test/editor.test.tsx` checks this
+- The webview always works with LF text; the host handles the document's own line endings
 - The webview bundle must be copied to `packages/extension-host/dist/` for packaging
