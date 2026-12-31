@@ -1,5 +1,5 @@
 // Starts a real VS Code with the packaged extension, and drives it with real input.
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { chromium, type Browser, type FrameLocator, type Page } from 'playwright
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const VSIX = path.join(root, 'packages/extension-host/slashmd.vsix');
 const HELPER = path.join(root, 'packages/e2e/helper');
+const VSCE = path.join(root, 'node_modules/@vscode/vsce/vsce');
 
 /** Cmd on macOS, Ctrl elsewhere */
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -90,7 +91,12 @@ export class Editor {
 
     const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable, { reuseMachineInstall: true });
     const directories = [`--user-data-dir=${profile}`, `--extensions-dir=${extensions}`];
-    const install = spawnSync(cli, [...cliArgs, ...directories, '--install-extension', VSIX, '--force'], {
+    // Installed like any other extension: development mode would change how VS Code behaves
+    const helper = path.join(temporary, 'helper.vsix');
+    const options = ['--no-dependencies', '--skip-license', '--allow-missing-repository', '--allow-star-activation'];
+    execFileSync(process.execPath, [VSCE, 'package', ...options, '-o', helper], { cwd: HELPER, stdio: 'pipe' });
+    const installs = [VSIX, helper].flatMap((file) => ['--install-extension', file]);
+    const install = spawnSync(cli, [...cliArgs, ...directories, ...installs, '--force'], {
       env,
       encoding: 'utf8',
       shell: process.platform === 'win32',
@@ -101,7 +107,6 @@ export class Editor {
       executable,
       [
         ...directories,
-        `--extensionDevelopmentPath=${HELPER}`,
         '--remote-debugging-port=0',
         '--skip-welcome',
         '--skip-release-notes',

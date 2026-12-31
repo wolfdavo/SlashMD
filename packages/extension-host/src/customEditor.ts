@@ -6,6 +6,9 @@ import { AssetService } from './assetService';
 import { computeDocumentEdit, normalizeEol } from './documentSync';
 import { UIToHostMessageSchema } from './validation';
 
+/** On Windows the same folder can be both /C:/ and /c:/ */
+const withLowerCaseDrive = (path: string) => path.replace(/^\/[A-Z]:/, (drive) => drive.toLowerCase());
+
 export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
   public static readonly viewType = 'slashmd.editor';
 
@@ -217,7 +220,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
                     : vscode.Uri.joinPath(document.uri, '..');
                 webviewPanel.webview.postMessage({
                   type: 'ASSET_WRITTEN',
-                  relPath: path.posix.relative(base.path, fileUri.path),
+                  relPath: path.posix.relative(withLowerCaseDrive(base.path), withLowerCaseDrive(fileUri.path)),
                   webviewUri: webviewPanel.webview.asWebviewUri(fileUri).toString(),
                 });
               } catch (error) {

@@ -13,6 +13,9 @@ afterEach(async ({ task }) => {
   expect(editor.takeErrors()).toEqual([]);
 });
 
+/** Milliseconds between keys for a very fast typist */
+const FAST = 30;
+
 const crlf = (text: string) => text.replace(/\n/g, '\r\n');
 
 // Written in ways that SlashMD would not choose itself, so that any rewriting shows
@@ -98,22 +101,29 @@ describe('nothing that was typed is lost', () => {
   it('when saving right after typing', async () => {
     const file = await editor.open('save.md', 'Start\n\nEnd\n');
     await file.caretAfter('Start');
-    for (let i = 0; i < 5; i++) {
-      await file.type(` word${i}`, 0);
+    let typed = '';
+    // One word is typed in less time than an update takes, the other one in more
+    for (const word of [' a', ' longer', ' b', ' and longer', ' c']) {
+      await file.type(word, FAST);
+      typed += word;
       await file.save();
-      const typed = [0, 1, 2, 3, 4].slice(0, i + 1).map((n) => ` word${n}`).join('');
-      expect(file.saved).toBe(`Start${typed}\n\nEnd\n`);
+      await waitFor(`"${typed}" to be saved`, () => file.saved === `Start${typed}\n\nEnd\n`, 3000);
+      expect(await file.document()).toEqual({ text: file.saved, isDirty: false });
     }
   });
 
   it('when closing the editor right after typing', async () => {
     const file = await editor.open('close.md', 'Start\n');
     await file.caretAfter('Start');
-    await file.type(' typed', 30);
+    await file.type(' typed', FAST);
     await file.press(`${MOD}+w`);
     // VS Code has to know that there is something to save
-    await editor.page.locator('.monaco-dialog-box').getByText('Save', { exact: true }).click();
-    await waitFor('the file', () => file.saved === 'Start typed\n', 5000);
+    const save = editor.page.locator('.monaco-dialog-box').getByText('Save', { exact: true });
+    await save.waitFor({ timeout: 5000 }).catch(async (error) => {
+      throw new Error(`VS Code did not ask to save ${JSON.stringify(await file.document())}: ${error}`);
+    });
+    await save.click();
+    await waitFor('the file to be saved', () => file.saved === 'Start typed\n', 5000);
   });
 
   it('when switching to another editor and back', async () => {
@@ -264,7 +274,7 @@ describe('images', () => {
       return document.text.includes('](') ? document : null;
     });
     const written = /!\[.*?\]\((.*?)\)/.exec(text)![1];
-    expect(written.startsWith(folder)).toBe(true);
+    expect(written).toMatch(new RegExp(`^${folder.replace(/\./g, '\\.')}[^/]+$`));
     const base = from === 'document' ? path.dirname(file.path) : editor.folder;
     expect(fs.readFileSync(path.join(base, written)).toString('base64')).toBe(PNG);
 
