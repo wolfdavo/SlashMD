@@ -122,7 +122,7 @@ describe('nothing that was typed is lost', () => {
     await save.waitFor({ timeout: 5000 }).catch(async (error) => {
       throw new Error(`VS Code did not ask to save ${JSON.stringify(await file.document())}: ${error}`);
     });
-    await save.click();
+    await save.click({ timeout: 5000 });
     await waitFor('the file to be saved', () => file.saved === 'Start typed\n', 5000);
   });
 

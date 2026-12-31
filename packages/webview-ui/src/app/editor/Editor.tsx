@@ -211,6 +211,7 @@ function SendChangesPlugin({ sync }: { sync: Sync }) {
   const [editor] = useLexicalComposerContext();
   const timer = useRef<number | null>(null);
   const firstUnsent = useRef(0);
+  const isUrgent = useRef(false);
   const lastSent = useRef(-Infinity);
 
   const send = useCallback(() => {
@@ -223,13 +224,18 @@ function SendChangesPlugin({ sync }: { sync: Sync }) {
 
   const handleChange = useCallback(() => {
     const now = Date.now();
-    if (timer.current === null) firstUnsent.current = now;
-    else clearTimeout(timer.current);
-    // After a pause the first change is sent right away. VS Code then knows that the file has
-    // unsaved changes, and asks to save them when the user closes it.
-    const isFirst = now - lastSent.current > DEBOUNCE_DELAY && firstUnsent.current === now;
+    if (timer.current === null) {
+      firstUnsent.current = now;
+      // After a pause the first change is sent right away. VS Code then knows that the file has
+      // unsaved changes, and asks to save them when the user closes it.
+      isUrgent.current = now - lastSent.current > DEBOUNCE_DELAY;
+    } else {
+      // One key can cause several updates, which must not postpone it
+      if (isUrgent.current) return;
+      clearTimeout(timer.current);
+    }
     const delay = Math.min(DEBOUNCE_DELAY, firstUnsent.current + MAX_DELAY - now);
-    timer.current = window.setTimeout(send, isFirst ? 0 : Math.max(0, delay));
+    timer.current = window.setTimeout(send, isUrgent.current ? 0 : Math.max(0, delay));
   }, [send]);
 
   useEffect(

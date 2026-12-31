@@ -649,8 +649,11 @@ describe('what was typed is sent', () => {
   it('right away after a pause, so that VS Code knows about unsaved changes', async () => {
     const editor = await open('one\n');
     await act(async () => editor.update(() => void $getRoot().selectEnd().insertText('A')));
+    // One key can cause several updates
+    vi.setSystemTime(Date.now() + 2);
+    await act(async () => editor.update(() => void $getRoot().selectEnd().insertText('B')));
     await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
-    expect(file).toBe('oneA\n');
+    expect(file).toBe('oneAB\n');
   });
 
   it('when VS Code is about to save the file', async () => {
