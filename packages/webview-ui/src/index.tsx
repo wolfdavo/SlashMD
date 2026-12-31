@@ -2,7 +2,7 @@
 import Prism from 'prismjs';
 
 // Make Prism available globally for @lexical/code BEFORE importing language components
-(window as unknown as { Prism: typeof Prism }).Prism = Prism;
+window.Prism = Prism;
 
 // Import Prism languages for syntax highlighting
 // Core languages (included by default): markup, css, clike, javascript

@@ -3,53 +3,21 @@ import { Editor } from './editor';
 import {
   addMessageHandler,
   requestInit,
-  applyTextEdits,
+  updateText,
   writeAsset,
 } from '../messaging';
-import type { HostToUIMessage, SlashMDSettings, TextEdit, ThemeOverrides } from '../types';
-
-// Simple diff algorithm to find the changed region between two strings
-function computeMinimalEdits(oldText: string, newText: string): TextEdit[] {
-  if (oldText === newText) return [];
-
-  // Find common prefix
-  let prefixLen = 0;
-  const minLen = Math.min(oldText.length, newText.length);
-  while (prefixLen < minLen && oldText[prefixLen] === newText[prefixLen]) {
-    prefixLen++;
-  }
-
-  // Find common suffix (but don't overlap with prefix)
-  let suffixLen = 0;
-  while (
-    suffixLen < minLen - prefixLen &&
-    oldText[oldText.length - 1 - suffixLen] === newText[newText.length - 1 - suffixLen]
-  ) {
-    suffixLen++;
-  }
-
-  // Calculate the changed region
-  const start = prefixLen;
-  const end = oldText.length - suffixLen;
-  const newTextContent = newText.slice(prefixLen, newText.length - suffixLen);
-
-  return [{
-    start,
-    end,
-    newText: newTextContent,
-  }];
-}
+import type { HostToUIMessage, SlashMDSettings, ThemeOverrides } from '../types';
 
 export function App() {
-  const [content, setContent] = useState<string | null>(null);
+  // Wrapped in an object so that every message from the host counts as an update, even when it
+  // restores text we have seen before (e.g. the user reverts the file)
+  const [content, setContent] = useState<{ text: string } | null>(null);
   const [settings, setSettings] = useState<SlashMDSettings | null>(null);
   const [assetBaseUri, setAssetBaseUri] = useState<string | undefined>(undefined);
   const [documentDirUri, setDocumentDirUri] = useState<string | undefined>(undefined);
   const [themeOverrides, setThemeOverrides] = useState<ThemeOverrides | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const pendingAssetCallback = useRef<((relPath: string) => void) | null>(null);
-  // Track the last known document content for diff computation
-  const lastDocumentContent = useRef<string>('');
 
   useEffect(() => {
     console.log('SlashMD App: Setting up message handler');
@@ -58,8 +26,7 @@ export function App() {
       switch (message.type) {
         case 'DOC_INIT':
           console.log('SlashMD App: Received DOC_INIT with', message.text?.length, 'chars');
-          lastDocumentContent.current = message.text;
-          setContent(message.text);
+          setContent({ text: message.text });
           setSettings(message.settings);
           setAssetBaseUri(message.assetBaseUri);
           setDocumentDirUri(message.documentDirUri);
@@ -67,8 +34,7 @@ export function App() {
           break;
 
         case 'DOC_CHANGED':
-          lastDocumentContent.current = message.text;
-          setContent(message.text);
+          setContent({ text: message.text });
           break;
 
         case 'SETTINGS_CHANGED':
@@ -106,15 +72,6 @@ export function App() {
     }
   }, [themeOverrides]);
 
-  const handleChange = useCallback((markdown: string) => {
-    // Calculate diff and send minimal edits
-    const edits = computeMinimalEdits(lastDocumentContent.current, markdown);
-    if (edits.length > 0) {
-      lastDocumentContent.current = markdown;
-      applyTextEdits(edits, 'typing');
-    }
-  }, []);
-
   const handleImagePaste = useCallback(
     (dataUri: string, callback: (relPath: string) => void) => {
       pendingAssetCallback.current = callback;
@@ -140,8 +97,8 @@ export function App() {
         </div>
       )}
       <Editor
-        initialContent={content}
-        onChange={handleChange}
+        content={content}
+        onChange={updateText}
         assetBaseUri={assetBaseUri}
         documentDirUri={documentDirUri}
         imagePathResolution={settings?.imagePathResolution ?? 'document'}

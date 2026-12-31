@@ -1,11 +1,10 @@
 import {
+  $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
-  $getRoot,
-  LexicalEditor,
+  LineBreakNode,
   ParagraphNode,
   TextNode,
-  LexicalNode,
 } from 'lexical';
 import { $createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
 import { $createListNode, $createListItemNode, ListNode, ListItemNode } from '@lexical/list';
@@ -18,6 +17,7 @@ import {
   $createToggleContainerNode,
   $createToggleTitleNode,
   $createToggleContentNode,
+  $createRawMarkdownNode,
   HorizontalRuleNode,
   ImageNode,
   CalloutNode,
@@ -25,8 +25,10 @@ import {
   CalloutType,
 } from '../editor/nodes';
 import { $createTableNode, $createTableRowNode, $createTableCellNode, TableNode, TableRowNode, TableCellNode, TableCellHeaderStates } from '@lexical/table';
-import type { Root, Content, PhrasingContent, List, ListItem, Table, TableRow, TableCell, Heading, Paragraph, Blockquote, Code, ThematicBreak, Image, Link, Text, Strong, Emphasis, InlineCode, Delete, Html } from 'mdast';
+import type { BlockContent, Content, DefinitionContent, PhrasingContent, List, ListItem, Table, TableRow, TableCell, Heading, Paragraph, Blockquote, Code, Image, Link, Html } from 'mdast';
 import DOMPurify from 'dompurify';
+import { registerCodeLanguage, SOURCE_LANGUAGE } from '../editor/codeLanguages';
+import { stringifyMarkdown } from '../../markdown/stringify';
 
 type LexicalBlockNode =
   | ParagraphNode
@@ -40,149 +42,122 @@ type LexicalBlockNode =
   | ToggleContainerNode
   | TableNode;
 
-// Convert mdast tree to Lexical editor state
-export function importMarkdownToLexical(
-  editor: LexicalEditor,
-  root: Root
-): void {
-  editor.update(() => {
-    const lexicalRoot = $getRoot();
-    lexicalRoot.clear();
+type LexicalInlineNode = TextNode | LinkNode | LineBreakNode;
 
-    // Pre-process: combine details blocks
-    const processedChildren = preprocessDetailsBlocks(root.children);
+export interface ConvertedBlock {
+  node: LexicalBlockNode;
+  /** Offsets of the block in the Markdown source */
+  start: number;
+  end: number;
+}
 
-    for (const child of processedChildren) {
-      // Check if this is a toggle marker
-      if ((child as ToggleContentMarker).type === 'toggle-marker') {
-        const nodes = convertToggleMarker(child as ToggleContentMarker);
-        for (const node of nodes) {
-          lexicalRoot.append(node);
-        }
-      } else {
-        const nodes = convertBlockNode(child as Content);
-        for (const node of nodes) {
-          lexicalRoot.append(node);
-        }
-      }
-    }
+// Convert the top-level blocks of a document to Lexical nodes. Call inside editor.update().
+export function convertBlocks(children: Content[]): ConvertedBlock[] {
+  return groupToggles(children).map((block) => {
+    const isToggle = block.type === 'toggle';
+    const first = isToggle ? block.first : block;
+    const last = isToggle ? block.last : block;
+    return {
+      node: isToggle ? convertToggle(block) : convertBlockNode(block),
+      start: first.position!.start.offset!,
+      end: last.position!.end.offset!,
+    };
   });
 }
 
-// Type for synthetic toggle node that carries mdast content
-interface ToggleContentMarker {
-  type: 'toggle-marker';
+// A <details> block together with the mdast nodes between its tags
+interface Toggle {
+  type: 'toggle';
   isOpen: boolean;
   summary: string;
-  contentNodes: Content[];
+  content: Content[];
+  first: Content;
+  last: Content;
 }
 
-// Pre-process mdast children to combine details blocks and preserve content nodes
-function preprocessDetailsBlocks(children: Content[]): (Content | ToggleContentMarker)[] {
-  const result: (Content | ToggleContentMarker)[] = [];
-  let i = 0;
+const COMPLETE_DETAILS = /^<details(\s+open)?\s*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*)<\/details>$/i;
+const OPENING_DETAILS = /^<details(\s+open)?\s*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*)$/i;
 
-  while (i < children.length) {
+const countMatches = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).length;
+const detailsDepth = (html: string) =>
+  countMatches(html, /<details\b/gi) - countMatches(html, /<\/details>/gi);
+
+// Combine each <details> tag, its content and its closing tag into one block. Anything that
+// doesn't have exactly that shape is left alone, and ends up as an editable source block.
+function groupToggles(children: Content[]): (Content | Toggle)[] {
+  const result: (Content | Toggle)[] = [];
+
+  for (let i = 0; i < children.length; i++) {
     const node = children[i];
+    const html = node.type === 'html' ? node.value.trim() : '';
+    const depth = detailsDepth(html);
+    const match = depth === 0 ? COMPLETE_DETAILS.exec(html) : OPENING_DETAILS.exec(html);
 
-    if (node.type === 'html') {
-      const html = node.value.trim();
-
-      // Early exit: skip regex if doesn't start with <details
-      if (!html.startsWith('<details') && !html.startsWith('</details')) {
-        result.push(node);
-        i++;
-        continue;
-      }
-
-      // Check for opening details tag
-      const openingMatch = html.match(/<details(?:\s+open)?>\s*<summary>([\s\S]*?)<\/summary>/i);
-      if (openingMatch) {
-        const isOpen = html.toLowerCase().includes('<details open');
-        const summary = openingMatch[1].trim();
-        const contentNodes: Content[] = [];
-
-        // Collect content nodes until we find the closing tag
-        i++;
-        while (i < children.length) {
-          const innerNode = children[i];
-          if (innerNode.type === 'html' && innerNode.value.trim().match(/<\/details>/i)) {
-            // Found closing tag
-            break;
-          }
-          // Keep the actual mdast node
-          contentNodes.push(innerNode);
-          i++;
-        }
-
-        // Create a marker that carries the actual mdast nodes
-        result.push({
-          type: 'toggle-marker',
-          isOpen,
-          summary,
-          contentNodes,
-        } as ToggleContentMarker);
-        i++; // Skip the closing tag
-        continue;
-      }
-
-      // Check for complete details block in a single HTML node
-      const completeMatch = html.match(/<details(?:\s+open)?>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/i);
-      if (completeMatch) {
-        const isOpen = html.toLowerCase().includes('<details open');
-        const summary = completeMatch[1].trim();
-        const contentText = completeMatch[2].trim();
-
-        // Create a marker with a paragraph for the text content
-        const contentNodes: Content[] = [];
-        if (contentText) {
-          contentNodes.push({
-            type: 'paragraph',
-            children: [{ type: 'text', value: contentText }],
-          } as Paragraph);
-        }
-
-        result.push({
-          type: 'toggle-marker',
-          isOpen,
-          summary,
-          contentNodes,
-        } as ToggleContentMarker);
-        i++;
-        continue;
+    let closing = i;
+    if (match && depth === 1) {
+      for (let open = depth; open > 0 && ++closing < children.length; ) {
+        const inner = children[closing];
+        if (inner.type === 'html') open += detailsDepth(inner.value);
       }
     }
+    const last = children[closing];
+    const isClosed =
+      closing === i || (last?.type === 'html' && /^<\/details>$/i.test(last.value.trim()));
 
-    result.push(node);
-    i++;
+    if (!match || depth > 1 || !isClosed) {
+      result.push(node);
+      continue;
+    }
+
+    const content = children.slice(i + 1, closing);
+    if (match[3].trim()) content.unshift({ type: 'html', value: match[3].trim() });
+    result.push({
+      type: 'toggle',
+      isOpen: match[1] !== undefined,
+      summary: match[2].trim(),
+      content,
+      first: node,
+      last,
+    });
+    i = closing;
   }
 
   return result;
 }
 
-function convertBlockNode(node: Content): LexicalBlockNode[] {
+// Markdown source of a node, for content that is shown as source
+function sourceOf(node: Content): string {
+  return stringifyMarkdown({ type: 'root', children: [node] }).replace(/\n$/, '');
+}
+
+// A block of Markdown source, for blocks that have no visual equivalent in the editor
+export function createSourceBlock(source: string): CodeNode {
+  const code = $createCodeNode(registerCodeLanguage(SOURCE_LANGUAGE));
+  code.append($createTextNode(source));
+  return code;
+}
+
+function convertBlockNode(node: Content): LexicalBlockNode {
   switch (node.type) {
     case 'paragraph':
-      return [convertParagraph(node)];
+      return convertParagraph(node);
     case 'heading':
-      return [convertHeading(node)];
+      return convertHeading(node);
     case 'blockquote':
       return convertBlockquote(node);
     case 'list':
-      return [convertList(node)];
+      return convertList(node);
     case 'code':
-      return [convertCode(node)];
+      return convertCode(node);
     case 'thematicBreak':
-      return [convertThematicBreak()];
+      return convertThematicBreak();
     case 'table':
-      return [convertTable(node)];
+      return convertTable(node);
     case 'html':
       return convertHtml(node);
     default:
-      // For unknown nodes, create a paragraph with their text content
-      const paragraph = $createParagraphNode();
-      paragraph.append($createTextNode(String(node)));
-      return [paragraph];
+      // Link definitions, footnotes, ...
+      return createSourceBlock(sourceOf(node));
   }
 }
 
@@ -222,7 +197,7 @@ function convertHeading(node: Heading): HeadingNode {
   return heading;
 }
 
-function convertBlockquote(node: Blockquote): LexicalBlockNode[] {
+function convertBlockquote(node: Blockquote): LexicalBlockNode {
   // Check if this is a callout (admonition)
   if (node.children.length > 0) {
     const firstChild = node.children[0];
@@ -232,7 +207,7 @@ function convertBlockquote(node: Blockquote): LexicalBlockNode[] {
         const calloutMatch = firstText.value.match(/^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]/i);
         if (calloutMatch) {
           const calloutType = calloutMatch[1].toLowerCase() as CalloutType;
-          const restOfText = firstText.value.slice(calloutMatch[0].length).trim();
+          const restOfText = firstText.value.slice(calloutMatch[0].length).trimStart();
 
           // Create callout node without initial content
           const callout = $createCalloutNode(calloutType);
@@ -269,6 +244,10 @@ function convertBlockquote(node: Blockquote): LexicalBlockNode[] {
                 }
               }
               callout.append(p);
+            } else {
+              callout.append(
+                $createParagraphNode().append($createRawMarkdownNode(sourceOf(child), true))
+              );
             }
           }
 
@@ -277,82 +256,77 @@ function convertBlockquote(node: Blockquote): LexicalBlockNode[] {
             callout.append($createParagraphNode());
           }
 
-          return [callout];
+          return callout;
         }
       }
     }
   }
 
   // Regular blockquote
-  const quote = $createQuoteNode();
-
-  for (const child of node.children) {
-    if (child.type === 'paragraph') {
-      for (const inlineChild of child.children) {
-        const nodes = convertInlineNode(inlineChild);
-        for (const n of nodes) {
-          quote.append(n);
-        }
-      }
-    }
-  }
-
-  return [quote];
+  return $createQuoteNode().append(...convertNestedBlocks(node.children));
 }
 
-function extractTextFromParagraph(node: Paragraph): string {
-  let text = '';
-  for (const child of node.children) {
-    if (child.type === 'text') {
-      text += child.value;
-    } else if ('children' in child) {
-      for (const grandchild of child.children as PhrasingContent[]) {
-        if (grandchild.type === 'text') {
-          text += grandchild.value;
-        }
-      }
+// Quotes and list items hold inline content only, so their paragraphs are separated by an empty
+// line, and other blocks inside them are kept as source.
+function convertNestedBlocks(
+  blocks: (BlockContent | DefinitionContent)[]
+): (LexicalInlineNode | ListNode)[] {
+  const result: (LexicalInlineNode | ListNode)[] = [];
+  let previous: string | undefined;
+
+  for (const block of blocks) {
+    if (block.type === 'paragraph') {
+      if (previous === 'paragraph') result.push($createLineBreakNode(), $createLineBreakNode());
+      result.push(...block.children.flatMap((child) => convertInlineNode(child)));
+    } else {
+      result.push($createRawMarkdownNode(sourceOf(block), true));
     }
+    previous = block.type;
   }
-  return text;
+
+  return result;
 }
 
 function convertList(node: List): ListNode {
-  const listType = node.ordered ? 'number' : 'bullet';
-  const list = $createListNode(listType);
+  // Lexical only keeps checkboxes in "check" lists, where every item has one
+  const isCheckList = !node.ordered && node.children.every((item) => typeof item.checked === 'boolean');
+  const list = $createListNode(
+    isCheckList ? 'check' : node.ordered ? 'number' : 'bullet',
+    node.start ?? 1
+  );
 
   for (const item of node.children) {
-    const listItem = convertListItem(item, node);
-    list.append(listItem);
+    list.append(convertListItem(item, isCheckList));
   }
 
   return list;
 }
 
-function convertListItem(node: ListItem, parentList: List): ListItemNode {
-  const listItem = $createListItemNode(
-    parentList.ordered === false && node.checked !== null ? node.checked : undefined
-  );
+function convertListItem(node: ListItem, isCheckList: boolean): ListItemNode {
+  const listItem = $createListItemNode(isCheckList ? node.checked === true : undefined);
 
+  if (!isCheckList && typeof node.checked === 'boolean') {
+    listItem.append($createRawMarkdownNode(node.checked ? '[x]' : '[ ]'), $createTextNode(' '));
+  }
+
+  // Nested lists are real nodes; everything between them is inline content
+  let blocks: ListItem['children'] = [];
   for (const child of node.children) {
-    if (child.type === 'paragraph') {
-      for (const inlineChild of child.children) {
-        const nodes = convertInlineNode(inlineChild);
-        for (const n of nodes) {
-          listItem.append(n);
-        }
-      }
-    } else if (child.type === 'list') {
-      // Nested list
-      const nestedList = convertList(child);
-      listItem.append(nestedList);
+    if (child.type === 'list') {
+      listItem.append(...convertNestedBlocks(blocks), convertList(child));
+      blocks = [];
+    } else {
+      blocks.push(child);
     }
   }
+  listItem.append(...convertNestedBlocks(blocks));
 
   return listItem;
 }
 
 function convertCode(node: Code): CodeNode {
-  const code = $createCodeNode(node.lang || undefined);
+  const info = [node.lang, node.meta].filter(Boolean).join(' ');
+  const code = $createCodeNode(info ? registerCodeLanguage(info) : undefined);
   code.append($createTextNode(node.value));
   return code;
 }
@@ -394,9 +368,11 @@ function convertTableRow(
 function convertTableCell(
   node: TableCell,
   isHeader: boolean,
-  _align: 'left' | 'right' | 'center' | null
+  align: 'left' | 'right' | 'center' | null
 ): TableCellNode {
   const cell = $createTableCellNode(isHeader ? TableCellHeaderStates.ROW : TableCellHeaderStates.NO_STATUS);
+
+  if (align) cell.setFormat(align);
 
   const paragraph = $createParagraphNode();
   for (const child of node.children) {
@@ -414,10 +390,10 @@ function convertTableCell(
  * SECURITY: Safely parse HTML content using DOMPurify
  * Only allows specific safe tags and attributes
  */
-function convertHtml(node: Html): LexicalBlockNode[] {
+function convertHtml(node: Html): LexicalBlockNode {
   const html = node.value.trim();
 
-  // Toggle/details blocks are handled by preprocessDetailsBlocks
+  // Toggle/details blocks are handled by groupToggles
   // This function only handles remaining HTML
 
   // SECURITY: Sanitize HTML using DOMPurify with strict allowlist
@@ -431,10 +407,8 @@ function convertHtml(node: Html): LexicalBlockNode[] {
 
   // If sanitization removed everything, treat as unknown HTML
   if (!sanitized.trim()) {
-    // For unknown/unsafe HTML, create a code block to preserve it visually
-    const code = $createCodeNode('html');
-    code.append($createTextNode(html));
-    return [code];
+    // For unknown/unsafe HTML, show the source
+    return createSourceBlock(node.value);
   }
 
   // Parse sanitized HTML with proper DOM parser
@@ -468,31 +442,29 @@ function convertHtml(node: Html): LexicalBlockNode[] {
         }
       }
 
-      return [imageNode];
+      return imageNode;
     }
   }
 
   // Check for hr element
   const hrElement = doc.querySelector('hr');
   if (hrElement) {
-    return [$createHorizontalRuleNode()];
+    return $createHorizontalRuleNode();
   }
 
-  // For other HTML, create a code block to preserve it
-  const code = $createCodeNode('html');
-  code.append($createTextNode(html));
-  return [code];
+  // For other HTML, show the source
+  return createSourceBlock(node.value);
 }
 
-// Convert a toggle marker (from preprocessDetailsBlocks) to Lexical nodes
-function convertToggleMarker(marker: ToggleContentMarker): ToggleContainerNode[] {
-  const container = $createToggleContainerNode(marker.isOpen);
+// Convert a toggle (from groupToggles) to Lexical nodes
+function convertToggle(toggle: Toggle): ToggleContainerNode {
+  const container = $createToggleContainerNode(toggle.isOpen);
 
   // Create title node with the summary text
   const title = $createToggleTitleNode();
   const titleParagraph = $createParagraphNode();
-  if (marker.summary) {
-    titleParagraph.append($createTextNode(marker.summary));
+  if (toggle.summary) {
+    titleParagraph.append($createTextNode(toggle.summary));
   }
   title.append(titleParagraph);
   container.append(title);
@@ -500,106 +472,52 @@ function convertToggleMarker(marker: ToggleContentMarker): ToggleContainerNode[]
   // Create content node with all the content blocks
   const content = $createToggleContentNode();
 
-  if (marker.contentNodes.length === 0) {
+  if (toggle.content.length === 0) {
     // Add an empty paragraph if no content
     content.append($createParagraphNode());
   } else {
     // Convert each content node to Lexical nodes
-    for (const contentNode of marker.contentNodes) {
-      const lexicalNodes = convertBlockNode(contentNode);
-      for (const node of lexicalNodes) {
-        content.append(node);
-      }
+    for (const contentNode of toggle.content) {
+      content.append(convertBlockNode(contentNode));
     }
   }
 
   container.append(content);
-  return [container];
+  return container;
 }
 
-function convertInlineNode(node: PhrasingContent): (TextNode | LinkNode)[] {
+// Lexical's text format flags
+const BOLD = 1;
+const ITALIC = 1 << 1;
+const STRIKETHROUGH = 1 << 2;
+const CODE = 1 << 4;
+
+// `format` is the formatting inherited from the nodes around this one
+function convertInlineNode(node: PhrasingContent, format = 0): LexicalInlineNode[] {
+  const convertChildren = (children: PhrasingContent[], added = 0) =>
+    children.flatMap((child) => convertInlineNode(child, format | added));
+
   switch (node.type) {
     case 'text':
-      return [convertText(node)];
+      return [$createTextNode(node.value).setFormat(format)];
     case 'strong':
-      return convertStrong(node);
+      return convertChildren(node.children, BOLD);
     case 'emphasis':
-      return convertEmphasis(node);
-    case 'inlineCode':
-      return [convertInlineCode(node)];
-    case 'link':
-      return [convertLink(node)];
+      return convertChildren(node.children, ITALIC);
     case 'delete':
-      return convertDelete(node);
-    case 'image':
-      // Images in inline context become text placeholder
-      return [$createTextNode(`![${node.alt || ''}](${node.url})`)];
+      return convertChildren(node.children, STRIKETHROUGH);
+    case 'inlineCode':
+      return [$createTextNode(node.value).setFormat(format | CODE)];
+    case 'link':
+      return [convertLink(node, convertChildren(node.children))];
+    case 'break':
+      return [$createLineBreakNode()];
     default:
-      return [$createTextNode('')];
+      // Images between text, inline HTML, reference links, footnotes, ...
+      return [$createRawMarkdownNode(sourceOf(node)).setFormat(format)];
   }
 }
 
-function convertText(node: Text): TextNode {
-  return $createTextNode(node.value);
-}
-
-function convertStrong(node: Strong): TextNode[] {
-  const nodes: TextNode[] = [];
-  for (const child of node.children) {
-    const converted = convertInlineNode(child);
-    for (const n of converted) {
-      if (n instanceof TextNode) {
-        n.setFormat('bold');
-        nodes.push(n);
-      }
-    }
-  }
-  return nodes;
-}
-
-function convertEmphasis(node: Emphasis): TextNode[] {
-  const nodes: TextNode[] = [];
-  for (const child of node.children) {
-    const converted = convertInlineNode(child);
-    for (const n of converted) {
-      if (n instanceof TextNode) {
-        n.setFormat('italic');
-        nodes.push(n);
-      }
-    }
-  }
-  return nodes;
-}
-
-function convertInlineCode(node: InlineCode): TextNode {
-  const textNode = $createTextNode(node.value);
-  textNode.setFormat('code');
-  return textNode;
-}
-
-function convertLink(node: Link): LinkNode {
-  const link = $createLinkNode(node.url);
-
-  for (const child of node.children) {
-    const nodes = convertInlineNode(child);
-    for (const n of nodes) {
-      link.append(n);
-    }
-  }
-
-  return link;
-}
-
-function convertDelete(node: Delete): TextNode[] {
-  const nodes: TextNode[] = [];
-  for (const child of node.children) {
-    const converted = convertInlineNode(child);
-    for (const n of converted) {
-      if (n instanceof TextNode) {
-        n.setFormat('strikethrough');
-        nodes.push(n);
-      }
-    }
-  }
-  return nodes;
+function convertLink(node: Link, children: LexicalInlineNode[]): LinkNode {
+  return $createLinkNode(node.url, { title: node.title ?? null }).append(...children);
 }

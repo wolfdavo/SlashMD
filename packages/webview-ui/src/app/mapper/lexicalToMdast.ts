@@ -1,16 +1,14 @@
 import {
-  $getRoot,
+  $isLineBreakNode,
   $isTextNode,
   $isParagraphNode,
-  LexicalEditor,
   LexicalNode,
-  TextNode,
   ElementNode,
 } from 'lexical';
 import { $isHeadingNode, $isQuoteNode } from '@lexical/rich-text';
 import { $isListNode, $isListItemNode, ListNode, ListItemNode } from '@lexical/list';
-import { $isCodeNode } from '@lexical/code';
-import { $isLinkNode } from '@lexical/link';
+import { $isCodeNode, CodeNode } from '@lexical/code';
+import { $isLinkNode, LinkNode } from '@lexical/link';
 import { $isTableNode, $isTableRowNode, $isTableCellNode, TableNode, TableRowNode, TableCellNode } from '@lexical/table';
 import {
   $isHorizontalRuleNode,
@@ -19,14 +17,13 @@ import {
   $isToggleContainerNode,
   $isToggleTitleNode,
   $isToggleContentNode,
+  $isRawMarkdownNode,
   ImageNode,
   CalloutNode,
   ToggleContainerNode,
-  ToggleTitleNode,
-  ToggleContentNode,
 } from '../editor/nodes';
+import { PLAIN_LANGUAGE, SOURCE_LANGUAGE } from '../editor/codeLanguages';
 import type {
-  Root,
   Content,
   PhrasingContent,
   Paragraph,
@@ -40,35 +37,12 @@ import type {
   TableRow,
   TableCell,
   Image,
-  Text,
-  Strong,
-  Emphasis,
-  InlineCode,
   Link,
-  Delete,
   Html,
 } from 'mdast';
 
-// Convert Lexical editor state to mdast tree
-export function exportLexicalToMdast(editor: LexicalEditor): Root {
-  let root: Root = { type: 'root', children: [] };
-
-  editor.getEditorState().read(() => {
-    const lexicalRoot = $getRoot();
-    const children: Content[] = [];
-
-    for (const child of lexicalRoot.getChildren()) {
-      const nodes = convertLexicalNode(child);
-      children.push(...nodes);
-    }
-
-    root = { type: 'root', children };
-  });
-
-  return root;
-}
-
-function convertLexicalNode(node: LexicalNode): Content[] {
+// Convert a block to mdast. Call inside a read() or update().
+export function convertLexicalNode(node: LexicalNode): Content[] {
   if ($isParagraphNode(node)) {
     return [convertParagraphNode(node)];
   }
@@ -117,7 +91,12 @@ function convertLexicalNode(node: LexicalNode): Content[] {
   return [paragraph];
 }
 
-function convertParagraphNode(node: ElementNode): Paragraph {
+function convertParagraphNode(node: ElementNode): Paragraph | Html {
+  const [onlyChild, ...others] = node.getChildren();
+  if (others.length === 0 && $isRawMarkdownNode(onlyChild) && onlyChild.isBlock()) {
+    return { type: 'html', value: onlyChild.getTextContent() };
+  }
+
   const children = convertInlineChildren(node);
   return {
     type: 'paragraph',
@@ -138,15 +117,39 @@ function convertHeadingNode(node: ElementNode): Heading {
 }
 
 function convertQuoteNode(node: ElementNode): Blockquote {
-  const paragraph: Paragraph = {
-    type: 'paragraph',
-    children: convertInlineChildren(node),
-  };
-
+  const children = convertNestedBlocks(node.getChildren());
   return {
     type: 'blockquote',
-    children: [paragraph],
+    children: children.length > 0 ? children : [{ type: 'paragraph', children: [] }],
   };
+}
+
+// The inverse of convertNestedBlocks in mdastToLexical: split the content of a quote or list item
+// into paragraphs at empty lines, and separate out blocks that are kept as source.
+function convertNestedBlocks(nodes: LexicalNode[]): (Paragraph | Html)[] {
+  const result: (Paragraph | Html)[] = [];
+  let line: LexicalNode[] = [];
+
+  const endParagraph = () => {
+    while ($isLineBreakNode(line[line.length - 1])) line.pop();
+    const children = convertInlineNodes(line);
+    if (children.length > 0) result.push({ type: 'paragraph', children });
+    line = [];
+  };
+
+  nodes.forEach((node, i) => {
+    if ($isRawMarkdownNode(node) && node.isBlock()) {
+      endParagraph();
+      result.push({ type: 'html', value: node.getTextContent() });
+    } else if ($isLineBreakNode(node) && $isLineBreakNode(nodes[i + 1])) {
+      endParagraph();
+    } else if (!$isLineBreakNode(node) || line.length > 0) {
+      line.push(node);
+    }
+  });
+  endParagraph();
+
+  return result;
 }
 
 function convertListNode(node: ListNode): List {
@@ -155,62 +158,60 @@ function convertListNode(node: ListNode): List {
   const children: ListItem[] = [];
 
   for (const child of node.getChildren()) {
-    if ($isListItemNode(child)) {
-      children.push(convertListItemNode(child, ordered));
+    if (!$isListItemNode(child)) continue;
+
+    // Lexical puts an indented list in an item of its own; in Markdown it belongs to the item above
+    const parent = children[children.length - 1];
+    const content = child.getChildren();
+    if (parent && content.length > 0 && content.every($isListNode)) {
+      parent.children.push(...content.map((list) => convertListNode(list as ListNode)));
+    } else {
+      children.push(convertListItemNode(child, listType === 'check'));
     }
   }
 
   return {
     type: 'list',
     ordered,
+    start: ordered ? node.getStart() : null,
     spread: false,
     children,
   };
 }
 
-function convertListItemNode(node: ListItemNode, _ordered: boolean): ListItem {
-  const children: (Paragraph | List)[] = [];
-  const inlineChildren: PhrasingContent[] = [];
+function convertListItemNode(node: ListItemNode, isCheckList: boolean): ListItem {
+  const children: ListItem['children'] = [];
+  let inline: LexicalNode[] = [];
 
   for (const child of node.getChildren()) {
     if ($isListNode(child)) {
-      // Nested list
-      if (inlineChildren.length > 0) {
-        children.push({ type: 'paragraph', children: [...inlineChildren] });
-        inlineChildren.length = 0;
-      }
-      children.push(convertListNode(child));
-    } else if ($isTextNode(child)) {
-      inlineChildren.push(...convertTextNode(child));
-    } else if ($isLinkNode(child)) {
-      inlineChildren.push(convertLinkNode(child as unknown as ElementNode));
+      children.push(...convertNestedBlocks(inline), convertListNode(child));
+      inline = [];
+    } else {
+      inline.push(child);
     }
   }
-
-  if (inlineChildren.length > 0) {
-    children.push({ type: 'paragraph', children: inlineChildren });
-  }
-
-  const checked = node.getChecked?.();
+  children.push(...convertNestedBlocks(inline));
 
   return {
     type: 'listItem',
-    spread: false,
-    checked: checked !== undefined ? checked : null,
+    // Without blank lines in between, consecutive paragraphs would become one
+    spread: children.filter((child) => child.type === 'paragraph').length > 1,
+    checked: isCheckList ? node.getChecked() === true : null,
     children: children.length > 0 ? children : [{ type: 'paragraph', children: [{ type: 'text', value: '' }] }],
   };
 }
 
-function convertCodeNode(node: ElementNode): Code {
+function convertCodeNode(node: CodeNode): Code | Html {
   // Use getTextContent() which handles both TextNode and CodeHighlightNode children
   const value = node.getTextContent();
-  const lang = (node as unknown as { getLanguage?: () => string }).getLanguage?.() || undefined;
+  const info = node.getLanguage();
 
-  return {
-    type: 'code',
-    lang,
-    value,
-  };
+  if (info === SOURCE_LANGUAGE) return { type: 'html', value };
+  if (!info || info === PLAIN_LANGUAGE) return { type: 'code', value };
+
+  const [, lang, meta] = /^(\S+)\s*([\s\S]*)$/.exec(info) ?? [];
+  return { type: 'code', lang, meta: meta || null, value };
 }
 
 function convertHorizontalRuleNode(): ThematicBreak {
@@ -230,7 +231,8 @@ function convertTableNode(node: TableNode): Table {
       // Get alignment from first row
       if (isFirstRow) {
         for (const cell of child.getChildren()) {
-          align.push(null); // Default alignment
+          const format = $isTableCellNode(cell) ? cell.getFormatType() : '';
+          align.push(format === 'left' || format === 'right' || format === 'center' ? format : null);
         }
         isFirstRow = false;
       }
@@ -314,7 +316,7 @@ function convertImageNode(node: ImageNode): Paragraph | Html {
 
 function convertCalloutNode(node: CalloutNode): Blockquote {
   const calloutType = node.getCalloutType().toUpperCase();
-  const children: Paragraph[] = [];
+  const children: (Paragraph | Html)[] = [];
 
   // Iterate through callout's children (paragraphs)
   let isFirst = true;
@@ -324,7 +326,8 @@ function convertCalloutNode(node: CalloutNode): Blockquote {
 
       if (isFirst) {
         // First paragraph gets the [!TYPE] prefix
-        const prefix: Text = { type: 'text', value: `[!${calloutType}]` };
+        // As HTML, because the brackets would be escaped in text
+        const prefix: Html = { type: 'html', value: `[!${calloutType}]` };
         const contentChildren: PhrasingContent[] = [prefix];
 
         if (inlineChildren.length > 0) {
@@ -340,10 +343,7 @@ function convertCalloutNode(node: CalloutNode): Blockquote {
         isFirst = false;
       } else {
         // Subsequent paragraphs are added as-is
-        children.push({
-          type: 'paragraph',
-          children: inlineChildren.length > 0 ? inlineChildren : [{ type: 'text', value: '' }],
-        });
+        children.push(convertParagraphNode(child));
       }
     }
   }
@@ -352,7 +352,7 @@ function convertCalloutNode(node: CalloutNode): Blockquote {
   if (children.length === 0) {
     children.push({
       type: 'paragraph',
-      children: [{ type: 'text', value: `[!${calloutType}]` }],
+      children: [{ type: 'html', value: `[!${calloutType}]` }],
     });
   }
 
@@ -401,66 +401,88 @@ function convertToggleContainerNode(node: ToggleContainerNode): Content[] {
 }
 
 function convertInlineChildren(node: ElementNode): PhrasingContent[] {
-  const children: PhrasingContent[] = [];
+  return convertInlineNodes(node.getChildren());
+}
 
-  for (const child of node.getChildren()) {
-    if ($isTextNode(child)) {
-      children.push(...convertTextNode(child));
-    } else if ($isLinkNode(child)) {
-      children.push(convertLinkNode(child as unknown as ElementNode));
+// Text formats that wrap their content in Markdown. The number is Lexical's format flag.
+const WRAPPERS = [
+  { flag: 1, type: 'strong' },
+  { flag: 1 << 1, type: 'emphasis' },
+  { flag: 1 << 2, type: 'delete' },
+] as const;
+const CODE = 1 << 4;
+
+interface InlinePiece {
+  /** Wrapping formats that still have to be applied */
+  format: number;
+  content: PhrasingContent;
+}
+
+function convertInlineNodes(nodes: LexicalNode[]): PhrasingContent[] {
+  const pieces: InlinePiece[] = [];
+
+  for (const node of nodes) {
+    if ($isRawMarkdownNode(node)) {
+      pieces.push({ format: node.getFormat(), content: { type: 'html', value: node.getTextContent() } });
+    } else if ($isTextNode(node)) {
+      const value = node.getTextContent();
+      const format = node.getFormat();
+      if (value === '') continue;
+      pieces.push({ format, content: { type: format & CODE ? 'inlineCode' : 'text', value } });
+    } else if ($isLinkNode(node)) {
+      pieces.push({ format: 0, content: convertLinkNode(node) });
+    } else if ($isLineBreakNode(node)) {
+      pieces.push({ format: 0, content: { type: 'break' } });
     }
   }
 
-  return children;
+  // Spaces at the edges mean nothing in Markdown, and would be written as "&#x20;"
+  const first = pieces[0]?.content;
+  if (first?.type === 'text') first.value = first.value.trimStart();
+  const last = pieces[pieces.length - 1]?.content;
+  if (last?.type === 'text') last.value = last.value.trimEnd();
+
+  return wrapFormats(pieces.filter(({ content }) => content.type !== 'text' || content.value !== ''));
 }
 
-function convertTextNode(node: TextNode): PhrasingContent[] {
-  const text = node.getTextContent();
-  const format = node.getFormat();
+// Wrap each run of pieces that share a format as a whole. Wrapping them one by one would put
+// markers back to back ("**a *****b***"), which doesn't parse.
+function wrapFormats(pieces: InlinePiece[]): PhrasingContent[] {
+  const result: PhrasingContent[] = [];
 
-  if (text === '') {
-    return [];
-  }
+  for (let i = 0; i < pieces.length; ) {
+    let run = 0;
+    let wrapper: (typeof WRAPPERS)[number] | undefined;
+    for (const candidate of WRAPPERS) {
+      let length = 0;
+      while (i + length < pieces.length && pieces[i + length].format & candidate.flag) length++;
+      if (length > run) {
+        run = length;
+        wrapper = candidate;
+      }
+    }
 
-  let result: PhrasingContent = { type: 'text', value: text };
-
-  // Apply formatting
-  if (format & 1) {
-    // Bold
-    result = { type: 'strong', children: [result as Text] };
-  }
-
-  if (format & 2) {
-    // Italic
-    result = { type: 'emphasis', children: [result as Text] };
-  }
-
-  if (format & 4) {
-    // Strikethrough
-    result = { type: 'delete', children: [result as Text] };
-  }
-
-  if (format & 16) {
-    // Code
-    return [{ type: 'inlineCode', value: text }];
-  }
-
-  return [result];
-}
-
-function convertLinkNode(node: ElementNode): Link {
-  const url = (node as unknown as { getURL: () => string }).getURL();
-  const children: PhrasingContent[] = [];
-
-  for (const child of node.getChildren()) {
-    if ($isTextNode(child)) {
-      children.push(...convertTextNode(child));
+    if (wrapper) {
+      const { flag, type } = wrapper;
+      const inner = pieces.slice(i, i + run).map((piece) => ({ ...piece, format: piece.format & ~flag }));
+      result.push({ type, children: wrapFormats(inner) });
+      i += run;
+    } else {
+      result.push(pieces[i].content);
+      i++;
     }
   }
+
+  return result;
+}
+
+function convertLinkNode(node: LinkNode): Link {
+  const children = convertInlineChildren(node) as Link['children'];
 
   return {
     type: 'link',
-    url,
+    url: node.getURL(),
+    title: node.getTitle(),
     children: children.length > 0 ? children : [{ type: 'text', value: '' }],
   };
 }

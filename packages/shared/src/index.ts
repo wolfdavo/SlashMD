@@ -5,13 +5,6 @@ import { z } from 'zod';
 // ZOD SCHEMAS - Runtime validation
 // =============================================================================
 
-// Text edit schema with validation
-export const TextEditSchema = z.object({
-  start: z.number().int().min(0),
-  end: z.number().int().min(0),
-  newText: z.string().max(10_000_000), // 10MB limit for text content
-});
-
 // Code theme options
 export const CodeThemeSchema = z.enum(['auto', 'dark', 'light', 'github-dark', 'github-light', 'monokai']);
 
@@ -47,10 +40,11 @@ export const SlashMDSettingsSchema = z.object({
 });
 
 // UI → Host message schemas
-export const ApplyTextEditsMessageSchema = z.object({
-  type: z.literal('APPLY_TEXT_EDITS'),
-  edits: z.array(TextEditSchema).max(10000),
-  reason: z.enum(['typing', 'drag', 'paste', 'format']),
+// The webview sends its full Markdown text; the host works out the edit. Offsets never cross the
+// boundary, because the two sides can disagree about line endings or about pending changes.
+export const UpdateTextMessageSchema = z.object({
+  type: z.literal('UPDATE_TEXT'),
+  text: z.string().max(50_000_000),
 });
 
 export const WriteAssetMessageSchema = z.object({
@@ -68,7 +62,7 @@ export const RequestSettingsMessageSchema = z.object({
 });
 
 export const UIToHostMessageSchema = z.discriminatedUnion('type', [
-  ApplyTextEditsMessageSchema,
+  UpdateTextMessageSchema,
   WriteAssetMessageSchema,
   RequestInitMessageSchema,
   RequestSettingsMessageSchema,
@@ -122,7 +116,6 @@ export const HostToUIMessageSchema = z.discriminatedUnion('type', [
 // TYPESCRIPT TYPES - Inferred from schemas
 // =============================================================================
 
-export type TextEdit = z.infer<typeof TextEditSchema>;
 export type CodeTheme = z.infer<typeof CodeThemeSchema>;
 export type ImagePathResolution = z.infer<typeof ImagePathResolutionSchema>;
 export type ThemeOverrides = z.infer<typeof ThemeOverridesSchema>;
@@ -131,7 +124,7 @@ export type UIToHostMessage = z.infer<typeof UIToHostMessageSchema>;
 export type HostToUIMessage = z.infer<typeof HostToUIMessageSchema>;
 
 // Individual message types
-export type ApplyTextEditsMessage = z.infer<typeof ApplyTextEditsMessageSchema>;
+export type UpdateTextMessage = z.infer<typeof UpdateTextMessageSchema>;
 export type WriteAssetMessage = z.infer<typeof WriteAssetMessageSchema>;
 export type RequestInitMessage = z.infer<typeof RequestInitMessageSchema>;
 export type RequestSettingsMessage = z.infer<typeof RequestSettingsMessageSchema>;

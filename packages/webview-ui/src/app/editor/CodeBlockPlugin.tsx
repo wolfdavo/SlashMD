@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { $getRoot, $getNodeByKey, $isElementNode, LexicalNode } from 'lexical';
 import { $isCodeNode, CodeNode } from '@lexical/code';
+import { registerCodeLanguage, SOURCE_LANGUAGE } from './codeLanguages';
 
 // Shared helper to recursively find all code nodes in a tree
 function findCodeNodesInTree(node: LexicalNode): CodeNode[] {
@@ -100,7 +101,7 @@ function LanguageSelector({ nodeKey, currentLanguage, position, onClose }: Langu
           if (node && $isCodeNode(node)) {
             // Use 'plain' for Plain Text - it's a valid Prism language with no highlighting
             // This avoids Lexical's transform that resets undefined/null languages to 'javascript'
-            node.setLanguage(language);
+            node.setLanguage(registerCodeLanguage(language));
           }
         },
         {
@@ -293,7 +294,10 @@ export function CodeBlockPlugin() {
       {codeBlocks.map((block) => {
         // Normalize empty/null/undefined to 'plain' for comparison
         const normalizedLang = block.language || 'plain';
-        const langLabel = LANGUAGES.find((l) => l.value === normalizedLang)?.label || normalizedLang;
+        const isSource = normalizedLang === SOURCE_LANGUAGE;
+        const langLabel = isSource
+          ? 'Markdown source'
+          : LANGUAGES.find((l) => l.value === normalizedLang)?.label || normalizedLang;
         const isCopied = copiedNodeKey === block.nodeKey;
         return (
           <div
@@ -307,6 +311,7 @@ export function CodeBlockPlugin() {
           >
             <button
               className="code-language-button"
+              disabled={isSource}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
