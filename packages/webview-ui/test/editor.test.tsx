@@ -288,11 +288,24 @@ describe('lists', () => {
     ['start numbers', '3. a\n4. b', '3. a\n4. b!'],
     ['code in items', '1. Run\n   ```bash\n   npm i\n   ```\n2. Done', '1. Run\n   ```bash\n   npm i\n   ```\n2. Done!'],
     ['paragraphs in items', '- a\n\n  b\n- c', '- a\n\n  b\n- c!'],
+    ['tasks with subtasks', '- [x] a\n  - [ ] b\n  - [x] c\n- [ ] d', '- [x] a\n  - [ ] b\n  - [x] c\n- [ ] d!'],
+    ['text after a nested list', '- a\n  - b\n\n  c\n- d', '- a\n\n  - b\n\n  c\n- d!'],
     ['nested lists', '- a\n  - b\n    1. c\n- d', '- a\n  - b\n    1. c\n- d!'],
   ])('keep %s', async (_name, before, after) => {
     const editor = await open(before + '\n');
     await touch(editor);
     expect(file).toBe(after + '\n');
+  });
+
+  it('show the bullet or checkbox of an item that has a nested list', async () => {
+    await open('- [x] a\n  - [ ] b\n\n1. c\n   - d\n');
+    // Leave out the items that only hold a nested list
+    const items = [...document.querySelectorAll('.editor-input li')].filter((li) => !li.querySelector('li'));
+    for (const label of ['a', 'b', 'c', 'd']) {
+      const item = items.find((li) => li.textContent === label);
+      expect(item, label).toBeDefined();
+      expect(item!.classList.contains('editor-nested-listitem')).toBe(false);
+    }
   });
 
   it('can have items checked', async () => {
