@@ -141,7 +141,7 @@ Leave any setting empty to use the default.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) v18 or later
+- [Node.js](https://nodejs.org/) v22 or later
 - [VS Code](https://code.visualstudio.com/) or [Cursor](https://cursor.sh/)
 
 ### Setup
@@ -177,6 +177,12 @@ Then press **F5** in VS Code to launch the Extension Development Host window.
 
 ### Testing
 
+Run the automated tests, which also run on every pull request:
+
+```bash
+npm test
+```
+
 Open any `.md` file in the Extension Development Host to test the editor. Changes to the webview code will require a rebuild, but you can reload the webview with **Cmd+Shift+P** → "Developer: Reload Webviews".
 
 ### Installing Locally
@@ -186,14 +192,14 @@ To install your local build as the active extension (replacing any marketplace v
 1. **Package the extension**
 
    ```bash
-   cd packages/extension-host
-   npx vsce package --no-dependencies
+   npm run build
+   npm run package
    ```
 
 2. **Install the `.vsix` file**
 
    ```bash
-   code --install-extension slashmd-*.vsix --force
+   code --install-extension packages/extension-host/slashmd.vsix --force
    ```
 
 3. **Reload VS Code** to activate the new version.

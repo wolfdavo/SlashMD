@@ -236,8 +236,13 @@ body {
 .editor-list-ul,
 .editor-list-ol {
   margin-top: 0;
-  margin-bottom: 0;
+  margin-bottom: var(--base-size-16);
   padding-left: 2em;
+}
+
+.editor-listitem > .editor-list-ul,
+.editor-listitem > .editor-list-ol {
+  margin-bottom: 0;
 }
 
 .editor-list-ol .editor-list-ol,
