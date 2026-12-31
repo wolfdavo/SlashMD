@@ -183,6 +183,14 @@ Run the automated tests, which also run on every pull request:
 npm test
 ```
 
+Run the packaged extension in a real VS Code, which is downloaded first. A window opens while the tests type in it:
+
+```bash
+npm run build && npm run package && npm run e2e
+```
+
+Both run on every pull request, on Linux, Windows and macOS. A release is only published if they pass.
+
 Open any `.md` file in the Extension Development Host to test the editor. Changes to the webview code will require a rebuild, but you can reload the webview with **Cmd+Shift+P** → "Developer: Reload Webviews".
 
 ### Installing Locally

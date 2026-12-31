@@ -24,6 +24,9 @@ npm run lint
 # Run tests
 npm run test
 
+# Run the packaged extension in real VS Code (downloads VS Code, opens a window; CI does this too)
+npm run build && npm run package && npm run e2e
+
 # Security audit
 npm run audit
 
@@ -44,6 +47,7 @@ npm run build --workspace=packages/webview-ui
 ## CI and Releases
 
 - `.github/workflows/ci.yml` builds, tests and packages every pull request, and attaches the `.vsix`
+- `.github/workflows/e2e.yml` installs that `.vsix` in real VS Code on Linux, Windows and macOS, including the oldest supported version and the one Cursor is based on, and checks the files on disk. CI and the release workflow both run it: **nothing is published unless it passes**. Never retry or skip a flaky test there, find out why it fails
 - `.github/workflows/release.yml` publishes to the VS Code Marketplace and Open VSX. Start it with `npm run release -- bump=patch` (or `minor`, `major`), and only when the user explicitly asks for a release. It uses trusted publishing (no stored tokens). The version comes from the latest git tag; `package.json` on `main` is not bumped
 
 ## Architecture
@@ -77,16 +81,21 @@ User ⇄ Webview (Lexical) ⇄ postMessage ⇄ Extension Host ⇄ TextDocument
 - `extension-host/src/documentSync.ts` - Computes the edit that makes the document match the webview's text
 - `webview-ui/src/app/mapper/` - mdast ⇄ Lexical node conversion
 - `webview-ui/src/app/mapper/markdownDocument.ts` - Loads and saves the whole document
+- `webview-ui/src/app/sync.ts` - Keeps the editor and the file in agreement while both change
 - `webview-ui/src/app/mergeText.ts` - Combines unsent typing with a change made to the file elsewhere
 - `webview-ui/src/markdown/verbatim.ts` - Keeps LaTeX and wikilinks from being parsed or escaped
 - `webview-ui/src/app/editor/` - Lexical config, toolbar, slash menu, drag handles
 - `webview-ui/src/app/editor/nodes/` - Custom Lexical nodes (CalloutNode, ToggleNode, ImageNode, etc.)
+- `e2e/test/files.test.ts` - Tests in real VS Code. Anything that involves saving, closing, undo, timing or other tools changing the file belongs here, because the other tests only imitate VS Code
+- `webview-ui/test/random.test.ts` - Random documents
 - `shared/src/index.ts` - Messaging protocol types (`UIToHostMessage`, `HostToUIMessage`)
 
 ### Messaging Protocol
 
-UI → Host messages: `UPDATE_TEXT`, `WRITE_ASSET`, `REQUEST_INIT`, `REQUEST_SETTINGS`
-Host → UI messages: `DOC_INIT`, `DOC_CHANGED`, `ASSET_WRITTEN`, `SETTINGS_CHANGED`, `ERROR`
+UI → Host messages: `UPDATE_TEXT`, `WRITE_ASSET`, `REQUEST_INIT`, `REQUEST_SETTINGS`, `FLUSHED`
+Host → UI messages: `DOC_INIT`, `DOC_CHANGED`, `TEXT_ACCEPTED`, `FLUSH`, `ASSET_WRITTEN`, `SETTINGS_CHANGED`, `ERROR`
+
+`DOC_INIT` and `DOC_CHANGED` carry a revision, and the host drops an `UPDATE_TEXT` made to an older one. The webview then merges and sends again, so neither side overwrites a change it hasn't seen. `FLUSH` asks for unsent typing before a save.
 
 ## Technical Constraints
 
