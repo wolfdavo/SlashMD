@@ -11,6 +11,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "package": "npm run package --workspace=packages/extension-host",
+    "release": "gh workflow run release.yml --ref main -f",
     "publish:extension": "node scripts/publish.js",
     "audit": "npm audit --audit-level=moderate",
     "audit:fix": "npm audit fix",

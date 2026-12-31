@@ -1,0 +1,9 @@
+{
+  "name": "slashmd-publish-tools",
+  "description": "The tools release.yml publishes with, locked separately from the project's own dependencies",
+  "private": true,
+  "dependencies": {
+    "@vscode/vsce": "4.1.1",
+    "ovsx": "1.5.0"
+  }
+}
