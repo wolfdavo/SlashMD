@@ -7,10 +7,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspaces --if-present",
     "dev": "npm run dev --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "e2e": "npm run e2e --workspace=packages/e2e",
     "package": "npm run package --workspace=packages/extension-host",
     "release": "gh workflow run release.yml --ref main -f",
     "publish:extension": "node scripts/publish.js",
