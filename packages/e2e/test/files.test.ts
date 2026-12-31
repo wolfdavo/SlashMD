@@ -183,8 +183,7 @@ describe('undo', () => {
     await sleep(600);
     await file.press('Enter');
     await file.type('star three');
-    await sleep(600);
-    expect((await file.document()).text).toContain('star three');
+    await waitFor('the update', async () => (await file.document()).text.includes('star three'), 3000);
     await undoAll(file);
     await file.expectText(DOCUMENT);
   });

@@ -209,33 +209,31 @@ const MAX_DELAY = 500;
 // Plugin to send what the user changes to the file
 function SendChangesPlugin({ sync }: { sync: Sync }) {
   const [editor] = useLexicalComposerContext();
-  const timer = useRef<number | null>(null);
-  const firstUnsent = useRef(0);
-  const isUrgent = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const unsentSince = useRef<number | null>(null);
   const lastSent = useRef(-Infinity);
 
   const send = useCallback(() => {
-    if (timer.current === null) return;
     clearTimeout(timer.current);
-    timer.current = null;
+    if (unsentSince.current === null) return;
+    unsentSince.current = null;
     // A space at the end of a line, for example, doesn't change the file
     if (sync.send(exportMarkdown(editor))) lastSent.current = Date.now();
   }, [editor, sync]);
 
   const handleChange = useCallback(() => {
     const now = Date.now();
-    if (timer.current === null) {
-      firstUnsent.current = now;
-      // After a pause the first change is sent right away. VS Code then knows that the file has
-      // unsaved changes, and asks to save them when the user closes it.
-      isUrgent.current = now - lastSent.current > DEBOUNCE_DELAY;
+    // After a pause the first change is sent right away. VS Code then knows that the file has
+    // unsaved changes, and asks to save them when the user closes it.
+    const isFirst = unsentSince.current === null && now - lastSent.current > DEBOUNCE_DELAY;
+    unsentSince.current ??= now;
+    clearTimeout(timer.current);
+    if (isFirst || now - unsentSince.current >= MAX_DELAY) {
+      // Not with a timer: the browser sometimes runs those up to a second late
+      queueMicrotask(send);
     } else {
-      // One key can cause several updates, which must not postpone it
-      if (isUrgent.current) return;
-      clearTimeout(timer.current);
+      timer.current = window.setTimeout(send, DEBOUNCE_DELAY);
     }
-    const delay = Math.min(DEBOUNCE_DELAY, firstUnsent.current + MAX_DELAY - now);
-    timer.current = window.setTimeout(send, isUrgent.current ? 0 : Math.max(0, delay));
   }, [send]);
 
   useEffect(
@@ -251,9 +249,7 @@ function SendChangesPlugin({ sync }: { sync: Sync }) {
   );
 
   useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
+    () => () => clearTimeout(timer.current),
     []
   );
 
