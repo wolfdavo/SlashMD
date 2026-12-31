@@ -142,6 +142,17 @@ describe('SlashMDEditorProvider', () => {
     expect(message).toMatchObject({ relPath, webviewUri: '/assets/pic.png' });
   });
 
+  it('writes image paths on Windows, where the drive letter can be in upper or lower case', async () => {
+    mock.workspace = { uri: { path: '/C:/work' } };
+    const { path } = document.uri;
+    document.uri.path = '/c:/work/docs/test.md';
+    await open('a\r\n');
+    await receive({ type: 'WRITE_ASSET', dataUri: 'data:image/png;base64,AAAA', suggestedName: 'pic.png' });
+    document.uri.path = path;
+    mock.workspace = undefined;
+    expect(sent.at(-1)).toMatchObject({ type: 'ASSET_WRITTEN', relPath: '../assets/pic.png' });
+  });
+
   it('sends the document with LF line endings', async () => {
     await open('a\r\nb\r\n');
     await receive({ type: 'REQUEST_INIT' });
