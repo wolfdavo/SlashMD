@@ -344,6 +344,35 @@ describe('an edited block keeps', () => {
   });
 });
 
+describe('tables with more cells in a row than in the header', () => {
+  const table = "| a | b |\n|--|:-:|\n| `x` | `'S' | 'M'` | <img src=\"i.png\"> |\n| 1 | 2 |";
+
+  it.each([
+    ['at the top level', `${table}\n`],
+    ['in a quote', `${table.replace(/^/gm, '> ')}\n`],
+    ['in a list', `- item\n\n${table.replace(/^/gm, '  ')}\n`],
+    ['in a toggle', `<details>\n<summary>t</summary>\n\n${table}\n\n</details>\n`],
+  ])('are kept as source %s', async (_name, text) => {
+    const editor = await open(text);
+    expect(document.querySelector('.editor-input table, .editor-input img')).toBeNull();
+    expect(document.querySelector('.editor-input')!.textContent).toContain("`'S' | 'M'`");
+
+    await touch(editor);
+    expect(file).not.toBe(text);
+    for (const line of text.split('\n').filter((l) => l.includes('|'))) expect(file).toContain(line);
+  });
+
+  it('become a table again once they are fixed', async () => {
+    await open(`${table.replace("' | '", "' \\| '").replace(/ <img.*> \|/, '')}\n`);
+    expect([...document.querySelectorAll('tr')].map((row) => row.children.length)).toEqual([2, 2, 2]);
+  });
+
+  it('do not include tables with missing cells', async () => {
+    await open('| a | b |\n| - | - |\n| 1 |\n');
+    expect(document.querySelector('table')).not.toBeNull();
+  });
+});
+
 describe('changes from outside the editor', () => {
   it('are shown, and later edits build on them', async () => {
     const editor = await open('one\n');
