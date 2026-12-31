@@ -145,4 +145,4 @@ Leave any setting empty to use the default.
 
 ## License
 
-MIT
+[MIT](LICENSE)
