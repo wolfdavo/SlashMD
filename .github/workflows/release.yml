@@ -5,6 +5,9 @@ name: Release
 # If publishing to one marketplace fails, re-run only the failed jobs: gh run rerun <id> --failed
 # The version is built and tagged by then, so everything that succeeded is left alone.
 #
+# Nothing is tagged or published unless all tests pass, including the ones that use the packaged
+# extension in real VS Code (e2e.yml).
+#
 # How releases are protected:
 # - Only the owner can start one, and only from main. The "release" environment enforces the branch
 #   outside this file, so a modified copy of the workflow on another branch can't publish.
@@ -70,8 +73,15 @@ jobs:
           path: packages/extension-host/slashmd.vsix
           if-no-files-found: error
 
-  tag:
+  # The exact file that gets published has to work in every supported editor and system first
+  e2e:
     needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+
+  tag:
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     environment: release
     permissions:
