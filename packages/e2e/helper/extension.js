@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 
 const find = (path) =>
-  vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && fs.realpathSync(d.uri.fsPath) === fs.realpathSync(path));
+  vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && fs.realpathSync.native(d.uri.fsPath) === fs.realpathSync.native(path));
 
 const operations = {
   open: ({ path }) => vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path)),

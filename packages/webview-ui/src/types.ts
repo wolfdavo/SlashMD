@@ -54,6 +54,7 @@ export const SlashMDSettingsSchema = z.object({
 export const DocInitMessageSchema = z.object({
   type: z.literal('DOC_INIT'),
   text: z.string(),
+  revision: z.number().int(),
   settings: SlashMDSettingsSchema,
   assetBaseUri: z.string().optional(),
   documentDirUri: z.string().optional(),
@@ -63,10 +64,22 @@ export const DocInitMessageSchema = z.object({
 export const DocChangedMessageSchema = z.object({
   type: z.literal('DOC_CHANGED'),
   text: z.string(),
+  revision: z.number().int(),
   range: z.object({
     start: z.number().int().min(0),
     end: z.number().int().min(0),
   }).optional(),
+});
+
+// An update by the webview is in the document now
+export const TextAcceptedMessageSchema = z.object({
+  type: z.literal('TEXT_ACCEPTED'),
+  id: z.number().int(),
+});
+
+// The document is about to be saved: send what was typed right away
+export const FlushMessageSchema = z.object({
+  type: z.literal('FLUSH'),
 });
 
 export const AssetWrittenMessageSchema = z.object({
@@ -89,6 +102,8 @@ export const ErrorMessageSchema = z.object({
 export const HostToUIMessageSchema = z.discriminatedUnion('type', [
   DocInitMessageSchema,
   DocChangedMessageSchema,
+  TextAcceptedMessageSchema,
+  FlushMessageSchema,
   AssetWrittenMessageSchema,
   SettingsChangedMessageSchema,
   ErrorMessageSchema,
@@ -106,7 +121,8 @@ export type HostToUIMessage = z.infer<typeof HostToUIMessageSchema>;
 
 // UI → Host messages (outgoing, don't need validation)
 export type UIToHostMessage =
-  | { type: 'UPDATE_TEXT'; text: string }
+  | { type: 'UPDATE_TEXT'; text: string; id: number; revision: number }
+  | { type: 'FLUSHED' }
   | { type: 'WRITE_ASSET'; dataUri: string; suggestedName?: string }
   | { type: 'REQUEST_INIT' }
   | { type: 'REQUEST_SETTINGS' };

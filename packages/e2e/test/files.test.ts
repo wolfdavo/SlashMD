@@ -109,7 +109,7 @@ describe('nothing that was typed is lost', () => {
   it('when closing the editor right after typing', async () => {
     const file = await editor.open('close.md', 'Start\n');
     await file.caretAfter('Start');
-    await file.type(' typed', 0);
+    await file.type(' typed', 30);
     await file.press(`${MOD}+w`);
     // VS Code has to know that there is something to save
     await editor.page.locator('.monaco-dialog-box').getByText('Save', { exact: true }).click();
@@ -244,19 +244,24 @@ describe('images', () => {
   it.each([
     ['document', '../assets/'],
     ['workspace', 'assets/'],
-  ])('pasted into a file in a subfolder are saved and shown, with paths from the %s', async (from, folder) => {
+  ])('uploaded into a file in a subfolder are saved and shown, with paths from the %s', async (from, folder) => {
     await editor.call('configure', { key: 'slashmd.assets.imagePathResolution', value: from });
     const file = await editor.open(`docs/image-${from}.md`, 'Start\n');
     await file.caretAfter('Start');
-    await file.content.evaluate((element, data) => {
-      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([bytes], 'pic.png', { type: 'image/png' }));
-      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
-    }, PNG);
+    await file.press('Enter');
+    await file.type('/image');
+    await file.frame.locator('.slash-menu-item').first().waitFor();
+    await file.press('Enter');
+    await file.frame.locator('.image-modal input[type=file]').setInputFiles({
+      name: 'pic.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(PNG, 'base64'),
+    });
+    await file.frame.locator('.image-modal-preview').waitFor();
+    await file.frame.locator('.image-modal-button.primary').click();
     const { text } = await waitFor('the image', async () => {
       const document = await file.document();
-      return document.text.includes('](') && document;
+      return document.text.includes('](') ? document : null;
     });
     const written = /!\[.*?\]\((.*?)\)/.exec(text)![1];
     expect(written.startsWith(folder)).toBe(true);
