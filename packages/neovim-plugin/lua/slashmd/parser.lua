@@ -57,6 +57,11 @@ local node_type_map = {
             end
             return M.BlockType.BULLET_LIST
           elseif marker_type == "list_marker_dot" or marker_type == "list_marker_parenthesis" then
+            -- Check for numbered task list (1. [ ] item)
+            local text = vim.treesitter.get_node_text(child, bufnr)
+            if text:match("^%s*%d+[.)]%s*%[[ xX]%]") then
+              return M.BlockType.TODO_LIST
+            end
             return M.BlockType.NUMBERED_LIST
           end
         end
@@ -433,7 +438,22 @@ function M.parse_fallback(bufnr)
       }
     end
 
-    -- Numbered list
+    -- Numbered todo list (1. [ ] item)
+    if not block and line:match("^%s*%d+[.)]%s*%[[ xX]%]") then
+      local checked = line:match("%[([xX])%]") ~= nil
+      local content = line:gsub("^%s*%d+[.)]%s*%[[ xX]%]%s*", "")
+      block = {
+        id = utils.generate_id(),
+        type = M.BlockType.TODO_LIST,
+        content = content,
+        checked = checked,
+        children = {},
+        start_line = i - 1,
+        end_line = i - 1,
+      }
+    end
+
+    -- Numbered list (without checkbox)
     if not block and line:match("^%s*%d+[.)]%s+") then
       local content = line:gsub("^%s*%d+[.)]%s+", "")
       block = {

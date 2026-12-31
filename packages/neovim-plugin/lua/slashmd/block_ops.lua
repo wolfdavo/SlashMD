@@ -70,16 +70,17 @@ function M.move_block_down(bufnr, block)
   vim.api.nvim_win_set_cursor(0, { insert_pos + 2, 0 })
 end
 
---- Toggle checkbox state for a todo item
+--- Toggle checkbox state for a todo item (supports both bullet and numbered lists)
 ---@param bufnr number Buffer number
----@param block table Todo block
-function M.toggle_checkbox(bufnr, block)
-  local line = vim.api.nvim_buf_get_lines(bufnr, block.start_line, block.start_line + 1, false)[1]
+---@param line_num number 0-indexed line number of the checkbox to toggle
+function M.toggle_checkbox(bufnr, line_num)
+  local line = vim.api.nvim_buf_get_lines(bufnr, line_num, line_num + 1, false)[1]
 
   if not line then
     return
   end
 
+  -- Check if line has a checkbox (works for both - [ ] and 1. [ ] styles)
   local new_line
   if line:match("%[%s%]") then
     new_line = line:gsub("%[%s%]", "[x]", 1)
@@ -89,7 +90,7 @@ function M.toggle_checkbox(bufnr, block)
     return
   end
 
-  vim.api.nvim_buf_set_lines(bufnr, block.start_line, block.start_line + 1, false, { new_line })
+  vim.api.nvim_buf_set_lines(bufnr, line_num, line_num + 1, false, { new_line })
 end
 
 --- Transform a block to a different type

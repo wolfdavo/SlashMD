@@ -82,7 +82,8 @@ function M.setup_buffer_commands(bufnr)
     local row = vim.api.nvim_win_get_cursor(0)[1] - 1
     local block = state.get_block_at_line(bufnr, row)
     if block and block.type == "todo_list" then
-      block_ops.toggle_checkbox(bufnr, block)
+      -- Pass the current line number, not the block's start line
+      block_ops.toggle_checkbox(bufnr, row)
     end
   end, { desc = "Toggle checkbox" })
 

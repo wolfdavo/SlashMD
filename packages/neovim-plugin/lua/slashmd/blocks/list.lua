@@ -100,8 +100,13 @@ function M.render_todo(bufnr, block, opts)
       goto continue
     end
 
-    -- Find the checkbox marker
+    -- Find the checkbox marker (supports both bullet and numbered lists)
+    -- Try bullet style first: - [ ] or * [ ] or + [ ]
     local indent, marker_end = line:match("^(%s*)[%-*+]%s*%[[ xX]%]%s()")
+    -- Try numbered style: 1. [ ] or 1) [ ]
+    if not marker_end then
+      indent, marker_end = line:match("^(%s*)%d+[.)]%s*%[[ xX]%]%s()")
+    end
     if not marker_end then
       goto continue
     end

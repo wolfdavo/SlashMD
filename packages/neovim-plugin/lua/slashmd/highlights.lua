@@ -48,9 +48,9 @@ function M.setup()
   -- Todo highlights
   local todo = theme.todo
   vim.api.nvim_set_hl(0, "SlashMDTodoChecked", { fg = todo.checked, strikethrough = true })
-  vim.api.nvim_set_hl(0, "SlashMDTodoUnchecked", { fg = todo.unchecked })
+  vim.api.nvim_set_hl(0, "SlashMDTodoUnchecked", {}) -- No styling, use default foreground
   vim.api.nvim_set_hl(0, "SlashMDTodoCheckbox", { fg = todo.checked, bold = true })
-  vim.api.nvim_set_hl(0, "SlashMDTodoCheckboxEmpty", { fg = todo.unchecked })
+  vim.api.nvim_set_hl(0, "SlashMDTodoCheckboxEmpty", {}) -- No styling, use default foreground
 
   -- List highlights
   vim.api.nvim_set_hl(0, "SlashMDBullet", { fg = "#61AFEF" })

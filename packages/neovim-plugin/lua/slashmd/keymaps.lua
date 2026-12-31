@@ -73,7 +73,11 @@ function M.setup(bufnr)
     vim.keymap.set("i", "/", function()
       local utils = require("slashmd.utils")
       if utils.at_line_start() then
-        require("slashmd.slash_menu").show(bufnr)
+        -- Use vim.schedule to defer menu show outside of expr context
+        -- (expr mappings don't allow buffer/window modifications)
+        vim.schedule(function()
+          require("slashmd.slash_menu").show(bufnr)
+        end)
         return ""
       else
         return "/"
