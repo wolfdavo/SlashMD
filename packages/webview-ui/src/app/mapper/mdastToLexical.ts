@@ -296,20 +296,29 @@ function convertList(node: List): ListNode {
   );
 
   for (const item of node.children) {
-    list.append(convertListItem(item, isCheckList));
+    list.append(...convertListItem(item, isCheckList));
   }
 
   return list;
 }
 
-function convertListItem(node: ListItem, isCheckList: boolean): ListItemNode {
+function convertListItem(node: ListItem, isCheckList: boolean): ListItemNode[] {
   const listItem = $createListItemNode(isCheckList ? node.checked === true : undefined);
 
   if (!isCheckList && typeof node.checked === 'boolean') {
     listItem.append($createRawMarkdownNode(node.checked ? '[x]' : '[ ]'), $createTextNode(' '));
   }
 
-  // Nested lists are real nodes; everything between them is inline content
+  // Lexical expects nested lists in an item of their own, following the item they belong to. It
+  // shows no bullet or checkbox on an item that contains a list.
+  const nestedStart = node.children.findIndex((child) => child.type === 'list');
+  const nested = nestedStart === -1 ? [] : node.children.slice(nestedStart);
+  if (nestedStart > 0 && nested.every((child) => child.type === 'list')) {
+    listItem.append(...convertNestedBlocks(node.children.slice(0, nestedStart)));
+    return [listItem, $createListItemNode().append(...nested.map(convertList))];
+  }
+
+  // Otherwise there is content after a nested list, which only fits in the item itself
   let blocks: ListItem['children'] = [];
   for (const child of node.children) {
     if (child.type === 'list') {
@@ -321,7 +330,7 @@ function convertListItem(node: ListItem, isCheckList: boolean): ListItemNode {
   }
   listItem.append(...convertNestedBlocks(blocks));
 
-  return listItem;
+  return [listItem];
 }
 
 function convertCode(node: Code): CodeNode {
