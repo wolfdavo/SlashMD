@@ -25,3 +25,7 @@ coverage/
 # Environment
 .env
 .env.local
+
+# End-to-end tests
+.vscode-test/
+packages/e2e/screenshots/

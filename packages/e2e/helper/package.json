@@ -1,0 +1,9 @@
+{
+  "name": "slashmd-e2e-helper",
+  "publisher": "slashmd",
+  "version": "0.0.1",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "activationEvents": ["*"],
+  "main": "./extension.js"
+}
