@@ -15,14 +15,30 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      # main only accepts pull requests, so the version bump lives in the tagged commit rather than
+      # on main. That makes the latest tag, not package.json on main, the current version.
+      - name: Bump version
+        id: version
+        working-directory: packages/extension-host
+        env:
+          BUMP: patch
+        run: |
+          current=$( (node -p "require('./package.json').version"; git tag -l 'v*' | sed 's/^v//') | sort -V | tail -1)
+          npm pkg set version="$current"
+          npm version "$BUMP" --no-git-tag-version --no-workspaces-update
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - run: npm ci
       - run: npm run build
       - run: npm test
@@ -37,3 +53,5 @@ jobs:
   e2e:
     needs: test
     uses: ./.github/workflows/e2e.yml
+    with:
+      version: ${{ needs.test.outputs.version }}
