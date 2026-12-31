@@ -65,12 +65,26 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
     // up at this text is the echo of our own edit; anything else came from outside the webview.
     let lastSyncedText = normalizeEol(document.getText());
 
+    // Counts what the webview was sent. An update that was made to an older revision would undo a
+    // change that the webview hadn't seen, so it is dropped: once the webview receives the change,
+    // it combines the two and sends the result.
+    let revision = 0;
+    let applying: { text: string; id: number } | undefined;
+
+    const accept = () => {
+      if (!applying) return;
+      webviewPanel.webview.postMessage({ type: 'TEXT_ACCEPTED', id: applying.id });
+      applying = undefined;
+    };
+
     // Edits are applied one at a time, each computed against the document as it is by then
     let editQueue: Promise<void> = Promise.resolve();
 
-    const applyWebviewText = async (newText: string) => {
+    const applyWebviewText = async (newText: string, id: number, madeTo: number) => {
+      if (madeTo !== revision) return;
+      applying = { text: normalizeEol(newText), id };
       const documentEdit = computeDocumentEdit(document.getText(), newText);
-      if (!documentEdit) return;
+      if (!documentEdit) return accept();
 
       const { start, end } = documentEdit;
       const edit = new vscode.WorkspaceEdit();
@@ -80,17 +94,33 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
         documentEdit.newText
       );
 
-      lastSyncedText = normalizeEol(newText);
-      if (!(await vscode.workspace.applyEdit(edit))) {
-        lastSyncedText = normalizeEol(document.getText());
-        throw new Error('VS Code rejected the edit');
-      }
+      lastSyncedText = applying.text;
+      if (await vscode.workspace.applyEdit(edit)) return accept();
+      applying = undefined;
+      // VS Code rejects edits to a document that has changed since. The webview gets that change.
+      if (madeTo !== revision) return;
+      lastSyncedText = normalizeEol(document.getText());
+      throw new Error('VS Code rejected the edit');
+    };
+
+    // Before the document is saved, get what was typed in the last moments
+    let isWebviewReady = false;
+    let onFlushed: (() => void)[] = [];
+    const flushWebview = async () => {
+      await new Promise<void>((resolve) => {
+        onFlushed.push(resolve);
+        // Never keep the user from saving
+        setTimeout(resolve, 1000);
+        webviewPanel.webview.postMessage({ type: 'FLUSH' });
+      });
+      await editQueue;
     };
 
     // Send document content to webview
     const sendDocumentToWebview = () => {
       const text = normalizeEol(document.getText());
       lastSyncedText = text;
+      revision++;
       console.log('SlashMD: Sending DOC_INIT to webview, text length:', text.length);
 
       // Generate base URI for resolving relative asset paths (workspace root)
@@ -116,6 +146,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
       webviewPanel.webview.postMessage({
         type: 'DOC_INIT',
         text: text,
+        revision,
         settings,
         assetBaseUri,
         documentDirUri,
@@ -138,6 +169,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
 
         switch (message.type) {
           case 'REQUEST_INIT':
+            isWebviewReady = true;
             sendDocumentToWebview();
             break;
 
@@ -152,9 +184,9 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
           }
 
           case 'UPDATE_TEXT': {
-            const { text } = message;
+            const { text, id, revision: madeTo } = message;
             editQueue = editQueue
-              .then(() => applyWebviewText(text))
+              .then(() => applyWebviewText(text, id, madeTo))
               .catch((error) => {
                 console.error('SlashMD: Failed to apply edit:', error);
                 webviewPanel.webview.postMessage({
@@ -165,6 +197,11 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
             await editQueue;
             break;
           }
+
+          case 'FLUSHED':
+            onFlushed.forEach((resolve) => resolve());
+            onFlushed = [];
+            break;
 
           case 'WRITE_ASSET':
             if (message.dataUri) {
@@ -202,9 +239,17 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
         return;
       }
       const newText = normalizeEol(document.getText());
+      if (newText === applying?.text) accept();
       if (newText !== lastSyncedText) {
         lastSyncedText = newText;
-        webviewPanel.webview.postMessage({ type: 'DOC_CHANGED', text: newText });
+        revision++;
+        webviewPanel.webview.postMessage({ type: 'DOC_CHANGED', text: newText, revision });
+      }
+    });
+
+    const willSaveSubscription = vscode.workspace.onWillSaveTextDocument((e) => {
+      if (isWebviewReady && e.document.uri.toString() === document.uri.toString()) {
+        e.waitUntil(flushWebview());
       }
     });
 
@@ -237,6 +282,7 @@ export class SlashMDEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel.onDidDispose(() => {
       messageHandler.dispose();
       changeDocumentSubscription.dispose();
+      willSaveSubscription.dispose();
       configChangeSubscription.dispose();
       themeChangeSubscription.dispose();
     });

@@ -60,7 +60,7 @@ export class Editor {
       process.env.VSCODE_PATH ??
       (await downloadAndUnzipVSCode({ version: process.env.VSCODE_VERSION ?? 'stable', extensionDevelopmentPath: root }));
 
-    const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'smd-')));
+    const temporary = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'smd-')));
     const folder = path.join(temporary, 'workspace');
     const profile = path.join(temporary, 'user');
     const extensions = path.join(temporary, 'extensions');
@@ -123,7 +123,7 @@ export class Editor {
         if (child.exitCode !== null) throw new Error('it exited');
         return /DevTools listening on (ws:\S+)/.exec(output)?.[1];
       }, 60_000);
-      const browser = await chromium.connectOverCDP(endpoint);
+      const browser = await chromium.connectOverCDP(endpoint, { noDefaults: true });
       const page = await waitFor('the window', () =>
         browser.contexts().flatMap((context) => context.pages()).find((p) => p.url().includes('workbench'))
       );
@@ -217,9 +217,14 @@ export class OpenFile {
 
   /** Put the caret at the end of the line of text that contains `text` */
   async caretAfter(text: string): Promise<void> {
-    await this.frame.getByText(text).last().click();
+    await this.content.getByText(text).last().click();
+    await this.settle();
     await this.press(END_OF_LINE);
+    await this.settle();
   }
+
+  /** Like a person, wait to see where the caret is. The browser tells the editor a moment later. */
+  private settle = () => sleep(100);
 
   press = (key: string) => this.editor.page.keyboard.press(key);
 

@@ -24,8 +24,12 @@ export function requestSettings(): void {
   postMessage({ type: 'REQUEST_SETTINGS' });
 }
 
-export function updateText(text: string): void {
-  postMessage({ type: 'UPDATE_TEXT', text });
+export function updateText(text: string, id: number, revision: number): void {
+  postMessage({ type: 'UPDATE_TEXT', text, id, revision });
+}
+
+export function flushed(): void {
+  postMessage({ type: 'FLUSHED' });
 }
 
 export function writeAsset(dataUri: string, suggestedName?: string): void {
