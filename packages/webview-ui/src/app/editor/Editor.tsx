@@ -218,8 +218,8 @@ function SendChangesPlugin({ sync }: { sync: Sync }) {
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
-    lastSent.current = Date.now();
-    sync.send(exportMarkdown(editor));
+    // A space at the end of a line, for example, doesn't change the file
+    if (sync.send(exportMarkdown(editor))) lastSent.current = Date.now();
   }, [editor, sync]);
 
   const handleChange = useCallback(() => {

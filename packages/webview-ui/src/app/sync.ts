@@ -47,12 +47,13 @@ export class Sync {
     this.inFile = text;
   }
 
-  /** Send the editor's text to the file if it changed */
-  send(text: string): void {
+  /** Send the editor's text to the file if it changed. Returns whether it did. */
+  send(text: string): boolean {
     const latest = this.pending.length > 0 ? this.pending[this.pending.length - 1].text : this.inFile;
-    if (text === latest) return;
+    if (text === latest) return false;
     const id = ++this.lastId;
     this.pending.push({ id, text });
     updateText(text, id, this.revision);
+    return true;
   }
 }
