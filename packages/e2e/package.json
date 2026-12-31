@@ -1,0 +1,17 @@
+{
+  "name": "@slashmd/e2e",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "e2e": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@vscode/test-electron": "^2.5.2",
+    "playwright-core": "^1.50.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.7"
+  }
+}

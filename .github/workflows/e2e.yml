@@ -1,0 +1,48 @@
+name: End-to-end tests
+
+# Installs the slashmd-vsix artifact of the calling workflow in real editors and uses it.
+# CI runs this for every pull request, and a release can't be published unless it passes.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, vscode: stable }
+          - { name: Windows, os: windows-latest, vscode: stable }
+          - { name: macOS, os: macos-latest, vscode: stable }
+          # The VS Code version that Cursor 3.32 is based on ("VSCode Version" in its About window)
+          - { name: Cursor's VS Code, os: ubuntu-latest, vscode: 1.147.0 }
+          # "engines" in packages/extension-host/package.json
+          - { name: Oldest supported VS Code, os: ubuntu-latest, vscode: 1.85.0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: slashmd-vsix
+          path: packages/extension-host
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run e2e --workspace=packages/e2e
+        env:
+          VSCODE_VERSION: ${{ matrix.vscode }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ matrix.os }}-${{ matrix.vscode }}
+          path: packages/e2e/screenshots
+          if-no-files-found: ignore

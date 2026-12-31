@@ -33,3 +33,7 @@ jobs:
           name: slashmd-vsix
           path: packages/extension-host/slashmd.vsix
           if-no-files-found: error
+
+  e2e:
+    needs: test
+    uses: ./.github/workflows/e2e.yml
