@@ -13,18 +13,28 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-latest, vscode: stable }
-          - { name: Windows, os: windows-latest, vscode: stable }
-          - { name: macOS, os: macos-latest, vscode: stable }
-          # The VS Code version that Cursor 3.32 is based on ("VSCode Version" in its About window)
-          - { name: Cursor's VS Code, os: ubuntu-latest, vscode: 1.147.0 }
-          # "engines" in packages/extension-host/package.json
-          - { name: Oldest supported VS Code, os: ubuntu-latest, vscode: 1.85.0 }
+          - { name: Linux 1, os: ubuntu-latest, vscode: stable, copy: 1 }
+          - { name: Linux 2, os: ubuntu-latest, vscode: stable, copy: 2 }
+          - { name: Linux 3, os: ubuntu-latest, vscode: stable, copy: 3 }
+          - { name: Linux 4, os: ubuntu-latest, vscode: stable, copy: 4 }
+          - { name: Cursor 1, os: ubuntu-latest, vscode: 1.147.0, copy: 1 }
+          - { name: Cursor 2, os: ubuntu-latest, vscode: 1.147.0, copy: 2 }
+          - { name: Cursor 3, os: ubuntu-latest, vscode: 1.147.0, copy: 3 }
+          - { name: Cursor 4, os: ubuntu-latest, vscode: 1.147.0, copy: 4 }
+          - { name: Oldest 1, os: ubuntu-latest, vscode: 1.85.0, copy: 1 }
+          - { name: Oldest 2, os: ubuntu-latest, vscode: 1.85.0, copy: 2 }
+          - { name: Oldest 3, os: ubuntu-latest, vscode: 1.85.0, copy: 3 }
+          - { name: Windows 1, os: windows-latest, vscode: stable, copy: 1 }
+          - { name: Windows 2, os: windows-latest, vscode: stable, copy: 2 }
+          - { name: Windows 3, os: windows-latest, vscode: stable, copy: 3 }
+          - { name: Windows 4, os: windows-latest, vscode: stable, copy: 4 }
+          - { name: macOS 1, os: macos-latest, vscode: stable, copy: 1 }
+          - { name: macOS 2, os: macos-latest, vscode: stable, copy: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,12 +47,18 @@ jobs:
         with:
           name: slashmd-vsix
           path: packages/extension-host
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run e2e --workspace=packages/e2e
+      - shell: bash
+        run: |
+          bad=0
+          for i in 1 2 3; do
+            ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run e2e --workspace=packages/e2e || bad=1
+          done
+          exit $bad
         env:
           VSCODE_VERSION: ${{ matrix.vscode }}
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screenshots-${{ matrix.os }}-${{ matrix.vscode }}
+          name: screenshots-${{ matrix.os }}-${{ matrix.vscode }}-${{ matrix.copy }}
           path: packages/e2e/screenshots
           if-no-files-found: ignore
